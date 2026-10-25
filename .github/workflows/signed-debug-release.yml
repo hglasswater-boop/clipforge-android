@@ -83,7 +83,7 @@ jobs:
           name: ClipForge-${{ steps.build_number.outputs.value }}-signed-debug
           path: ${{ steps.apk.outputs.name }}
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
           compression-level: 0
 
       - name: Publish debug-latest release
