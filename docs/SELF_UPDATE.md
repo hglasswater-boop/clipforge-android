@@ -20,3 +20,7 @@ Android only accepts an in-place update when the new APK is signed by the same k
 `.github/workflows/signed-debug-release.yml` uses those secrets to build the stable-signed APK and replaces the rolling `debug-latest` Release on every `main` update.
 
 If the secrets are not configured, normal CI still succeeds, but the self-update Release step is skipped.
+
+## Versioned releases
+
+On a successful stable-signed main build, the workflow publishes a normal GitHub Release tagged `v<versionName>` if that tag does not already exist. Subsequent builds with the same version keep that versioned APK unchanged and continue updating the rolling `debug-latest` prerelease for the app updater. Bump `version.properties` for a new versioned release.
