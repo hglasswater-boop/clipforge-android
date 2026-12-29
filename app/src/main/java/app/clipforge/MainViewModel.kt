@@ -10,6 +10,7 @@ import app.clipforge.media.FfmpegMediaEngine
 import app.clipforge.media.MediaSegment
 import app.clipforge.media.SceneMarker
 import app.clipforge.media.SceneMarkerKind
+import app.clipforge.media.VideoFormat
 import app.clipforge.media.normalizeCutRanges
 import app.clipforge.media.rangeAfterSettingEnd
 import app.clipforge.media.rangeAfterSettingStart
@@ -32,19 +33,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal fun suggestedConcatName(firstFileName: String): String {
-    val extension = firstFileName.substringAfterLast('.', "")
-        .lowercase()
-        .takeIf { it == "mp4" || it == "mkv" }
-        ?: "mkv"
+    val extension = VideoFormat.extensionOrNull(firstFileName) ?: "mkv"
     val base = firstFileName.substringBeforeLast('.', firstFileName).ifBlank { "video" }
     return "${base}_concat.$extension"
 }
 
 private fun suggestedCutName(fileName: String): String {
-    val extension = fileName.substringAfterLast('.', "")
-        .lowercase()
-        .takeIf { it == "mp4" || it == "mkv" }
-        ?: "mkv"
+    val extension = VideoFormat.extensionOrNull(fileName) ?: "mkv"
     val base = fileName.substringBeforeLast('.', fileName).ifBlank { "video" }
     return "$base-cut.$extension"
 }
@@ -276,7 +271,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     unique.mapNotNull(::describeVideo)
                 }
                 if (videos.isEmpty()) {
-                    throw IllegalArgumentException("MP4 / MKV の動画を選択してください")
+                    throw IllegalArgumentException("MP4 / MKV / MOV の動画を選択してください")
                 }
                 val oldSession = _uiState.value.trimEditor?.sessionPath
                 cancelThumbnailLoading()
@@ -293,7 +288,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         sceneMarkers = emptyList(),
                         sceneScannedRanges = emptyList(),
                         status = "${videos.size}本の動画を選択しました",
-                        error = if (videos.size != unique.size) "MP4 / MKV 以外のファイルは除外しました" else null,
+                        error = if (videos.size != unique.size) "MP4 / MKV / MOV 以外のファイルは除外しました" else null,
                     )
                 }
                 ProcessingStateStore.idle()
@@ -342,7 +337,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun requestConcatDestination(outputName: String) {
         val selected = _uiState.value.selectedVideos
         if (selected.size < 2) {
-            showError("結合するMP4/MKVを2本以上選択してください")
+            showError("結合するMP4 / MKV / MOVを2本以上選択してください")
             return
         }
         val name = validatedOutputName(outputName, suggestedConcatName(selected.first().displayName)) ?: return
@@ -1149,8 +1144,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val name = displayName?.takeIf { it.isNotBlank() }
             ?: uri.lastPathSegment?.substringAfterLast('/')
             ?: "video.mkv"
-        val extension = name.substringAfterLast('.', "").lowercase()
-        if (extension != "mp4" && extension != "mkv") return null
+        if (!VideoFormat.isSupportedFileName(name)) return null
         return PickedVideo(uri = uriString, displayName = name, sizeBytes = sizeBytes)
     }
 
@@ -1168,16 +1162,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return null
         }
 
-        val extension = name.substringAfterLast('.', "").lowercase()
-        if (extension != "mp4" && extension != "mkv") {
-            showError("出力形式は .mp4 または .mkv を指定してください")
+        if (!VideoFormat.isSupportedFileName(name)) {
+            showError("出力形式は .mp4 / .mkv / .mov を指定してください")
             return null
         }
         return name
     }
 
-    private fun mimeFor(name: String): String =
-        if (name.substringAfterLast('.', "").equals("mp4", ignoreCase = true)) "video/mp4" else "video/x-matroska"
+    private fun mimeFor(name: String): String = VideoFormat.mimeType(name)
 
     private fun showError(message: String) {
         _uiState.update { it.copy(error = message) }

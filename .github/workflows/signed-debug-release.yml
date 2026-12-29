@@ -99,3 +99,22 @@ jobs:
             --title "ClipForge ${{ steps.apk.outputs.version }} debug build ${{ steps.build_number.outputs.value }}" \
             --prerelease \
             --notes "Stable-signed ClipForge debug APK built from main at $GITHUB_SHA. Used by the in-app updater."
+
+      - name: Publish versioned release
+        if: steps.signing.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.apk.outputs.version }}
+          APK_NAME: ${{ steps.apk.outputs.name }}
+        run: |
+          set -eu
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Versioned release $TAG already exists; retaining its APK."
+          else
+            gh release create "$TAG" "$APK_NAME" \
+              --target "$GITHUB_SHA" \
+              --title "ClipForge $VERSION" \
+              --generate-notes \
+              --latest
+          fi

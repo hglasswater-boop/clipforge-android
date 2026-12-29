@@ -78,6 +78,7 @@ import app.clipforge.media.CutMode
 import app.clipforge.media.MediaSegment
 import app.clipforge.media.SceneMarker
 import app.clipforge.media.SceneMarkerKind
+import app.clipforge.media.VideoFormat
 import app.clipforge.workflow.PickedVideo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -199,9 +200,9 @@ private fun HomeScreen(
                         Text("動画を選択", style = MaterialTheme.typography.titleMedium)
                         Text(
                             if (xFilesAvailable) {
-                                "XFilesからMP4 / MKVを選択できます。"
+                                "XFilesからMP4 / MKV / MOVを選択できます。"
                             } else {
-                                "Androidのファイル選択画面からMP4 / MKVを選択します。"
+                                "Androidのファイル選択画面からMP4 / MKV / MOVを選択します。"
                             },
                             style = MaterialTheme.typography.bodySmall,
                         )
@@ -521,7 +522,7 @@ private fun TrimEditorScreen(viewModel: MainViewModel, state: MainUiState, edito
                             value = outputName,
                             onValueChange = { outputName = it },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("出力ファイル名 (.mp4 / .mkv)") },
+                            label = { Text("出力ファイル名 (.mp4 / .mkv / .mov)") },
                             placeholder = { Text("空欄なら元ファイル名-cut") },
                             enabled = !state.busy,
                         )
@@ -887,7 +888,7 @@ private fun EditCard(
                         value = outputName,
                         onValueChange = onOutputName,
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("出力ファイル名 (.mp4 / .mkv)") },
+                        label = { Text("出力ファイル名 (.mp4 / .mkv / .mov)") },
                         supportingText = { Text("先頭ファイル名 + _concat") },
                         enabled = enabled,
                     )
@@ -1221,13 +1222,16 @@ private fun buildVideoPickerIntent(context: Context, xFilesAvailable: Boolean): 
     if (xFilesAvailable) {
         return Intent(XFILES_PICK_ACTION)
             .setPackage(XFILES_PACKAGE)
-            .putExtra(XFILES_ALLOWED_EXTENSIONS, arrayOf("mp4", "mkv"))
+            .putExtra(XFILES_ALLOWED_EXTENSIONS, VideoFormat.extensions.toTypedArray())
     }
     return Intent(Intent.ACTION_OPEN_DOCUMENT)
         .addCategory(Intent.CATEGORY_OPENABLE)
         .setType("video/*")
         .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("video/mp4", "video/x-matroska", "video/*"))
+        .putExtra(
+            Intent.EXTRA_MIME_TYPES,
+            VideoFormat.mimeTypes.toTypedArray() + "video/*",
+        )
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
 }
 

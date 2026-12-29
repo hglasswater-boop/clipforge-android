@@ -1,5 +1,6 @@
 package app.clipforge.smb
 
+import app.clipforge.media.VideoFormat
 import jcifs.CIFSContext
 import jcifs.context.BaseContext
 import jcifs.config.PropertyConfiguration
@@ -24,7 +25,7 @@ data class SmbEntry(
     val lastModified: Long
 ) {
     val isVideo: Boolean
-        get() = !directory && (name.endsWith(".mp4", true) || name.endsWith(".mkv", true))
+        get() = !directory && VideoFormat.isSupportedFileName(name)
 }
 
 class SmbClient : Closeable {

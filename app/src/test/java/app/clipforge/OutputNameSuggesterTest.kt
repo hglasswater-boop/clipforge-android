@@ -15,6 +15,11 @@ class OutputNameSuggesterTest {
     }
 
     @Test
+    fun `concat output preserves mov extension and normalizes case`() {
+        assertEquals("vacation_01_concat.mov", suggestedConcatName("vacation_01.MOV"))
+    }
+
+    @Test
     fun `concat output falls back to mkv when extension is unknown`() {
         assertEquals("video_concat.mkv", suggestedConcatName("video"))
     }
