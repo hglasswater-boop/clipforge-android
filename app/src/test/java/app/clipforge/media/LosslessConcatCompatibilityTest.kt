@@ -23,6 +23,22 @@ class LosslessConcatCompatibilityTest {
     }
 
     @Test
+    fun h264MovAndMp4CanBeConcatenatedLosslessly() {
+        val expected = signatureWithFormats(setOf("mov"), video())
+        val actual = signatureWithFormats(setOf("mp4"), video())
+
+        assertNull(losslessConcatMismatch(expected, actual))
+    }
+
+    @Test
+    fun movAndMp4AudioMismatchIsRejected() {
+        val expected = signatureWithFormats(setOf("mov"), video(), audio(sampleRate = 48000))
+        val actual = signatureWithFormats(setOf("mp4"), video(), audio(sampleRate = 44100))
+
+        assertNotNull(losslessConcatMismatch(expected, actual))
+    }
+
+    @Test
     fun nonH264ResolutionChangeIsRejected() {
         val expected = signature(video(codec = "hevc", codecTag = "hvc1", width = 1920, height = 1080))
         val actual = signature(video(codec = "hevc", codecTag = "hev1", width = 1280, height = 720))
@@ -48,6 +64,15 @@ class LosslessConcatCompatibilityTest {
 
     private fun signature(vararg streams: StreamSignature): MediaSignature = MediaSignature(
         formatNames = setOf("mov", "mp4", "m4a", "3gp", "3g2", "mj2"),
+        streams = streams.toList(),
+        durationMs = 10_000,
+    )
+
+    private fun signatureWithFormats(
+        formats: Set<String>,
+        vararg streams: StreamSignature,
+    ): MediaSignature = MediaSignature(
+        formatNames = formats,
         streams = streams.toList(),
         durationMs = 10_000,
     )
