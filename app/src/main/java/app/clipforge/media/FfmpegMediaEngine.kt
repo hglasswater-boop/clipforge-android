@@ -152,6 +152,9 @@ internal fun losslessConcatMismatch(
             }
 
             "video" -> {
+                if (left.rotation != right.rotation) {
+                    return "映像#$streamNumber の回転メタデータが ${left.rotation}° と ${right.rotation}° で異なります"
+                }
                 val dimensionsDiffer = left.width != right.width || left.height != right.height
                 if (dimensionsDiffer && !canAutoConvertH264ResolutionChange(expected, actual, left, right)) {
                     return "映像#$streamNumber の解像度が ${formatDimensions(left)} と ${formatDimensions(right)} で異なります"
@@ -242,7 +245,7 @@ class FfmpegMediaEngine {
     private fun probeWithArguments(inputArguments: List<String>, displayName: String): MediaSignature {
         val arguments = mutableListOf(
             "-v", "error",
-            "-show_entries", "format=format_name,duration:stream=codec_type,codec_name,codec_tag_string,width,height,sample_rate,channels,time_base:stream_disposition=attached_pic",
+            "-show_entries", "format=format_name,duration:stream=codec_type,codec_name,codec_tag_string,width,height,sample_rate,channels,time_base:stream_disposition=attached_pic:stream_side_data=rotation",
             "-of", "json",
         )
         arguments += inputArguments
@@ -283,6 +286,16 @@ class FfmpegMediaEngine {
                             timeBase = stream.optString("time_base").takeIf { it.isNotBlank() },
                             attachedPic = stream.optJSONObject("disposition")
                                 ?.optInt("attached_pic", 0) == 1,
+                            rotation = stream.optJSONArray("side_data_list")
+                                ?.let { sideData ->
+                                    (0 until sideData.length()).firstNotNullOfOrNull { index ->
+                                        sideData.optJSONObject(index)
+                                            ?.takeIf { it.has("rotation") }
+                                            ?.optInt("rotation")
+                                    }
+                                }
+                                ?.let { ((it % 360) + 360) % 360 }
+                                ?: 0,
                         ),
                     )
                 }
@@ -531,6 +544,7 @@ class FfmpegMediaEngine {
         val args = mutableListOf(
             "-hide_banner", "-y",
             "-ss", seconds(segment.startMs),
+            "-noautorotate",
         )
         args += inputArguments
         jacketInputArguments?.let(args::addAll)
@@ -548,7 +562,7 @@ class FfmpegMediaEngine {
         if (video.codec == "h264") {
             args += listOf("-pix_fmt:V:0", "yuv420p")
         }
-        if (output.extension.equals("mp4", ignoreCase = true)) {
+        if (VideoFormat.usesQuickTimeVideoTags(output.name)) {
             video.codecTag
                 ?.takeIf { it == "avc1" || it == "hvc1" || it == "hev1" }
                 ?.let { args += listOf("-tag:V:0", it) }
@@ -975,13 +989,7 @@ class FfmpegMediaEngine {
         return pieces[1].toIntOrNull()?.takeIf { it in 1..1_000_000 }
     }
 
-    private fun muxerFor(outputName: String): String = when (
-        outputName.substringAfterLast('.', "").lowercase()
-    ) {
-        "mp4" -> "mp4"
-        "mkv" -> "matroska"
-        else -> throw IllegalArgumentException("Output must end in .mp4 or .mkv")
-    }
+    private fun muxerFor(outputName: String): String = VideoFormat.muxer(outputName)
 
     private fun seconds(ms: Long): String = concatTimestamp(ms)
 

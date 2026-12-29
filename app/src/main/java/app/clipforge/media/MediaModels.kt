@@ -12,6 +12,7 @@ data class StreamSignature(
     val channels: Int?,
     val timeBase: String?,
     val attachedPic: Boolean = false,
+    val rotation: Int = 0,
 )
 
 data class MediaSignature(

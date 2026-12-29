@@ -13,6 +13,7 @@ import app.clipforge.media.MediaSignature
 import app.clipforge.media.SmartConcatInput
 import app.clipforge.media.SmartCutPart
 import app.clipforge.media.SyncFrameResolver
+import app.clipforge.media.VideoFormat
 import app.clipforge.media.planSmartCutSegment
 import app.clipforge.media.remainingSegments
 import app.clipforge.media.hasAttachedPicture
@@ -440,7 +441,7 @@ class MultiCutExporter(
     }
 
     private fun sourceExtension(displayName: String): String =
-        displayName.substringAfterLast('.', "").lowercase().takeIf { it == "mp4" || it == "mkv" } ?: "mkv"
+        VideoFormat.extensionOrNull(displayName) ?: "mkv"
 
     private fun openReadDescriptor(source: PickedVideo): ParcelFileDescriptor {
         val descriptor = contentResolver.openFileDescriptor(Uri.parse(source.uri), "r")

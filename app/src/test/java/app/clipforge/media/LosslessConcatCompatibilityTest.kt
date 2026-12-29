@@ -55,6 +55,14 @@ class LosslessConcatCompatibilityTest {
     }
 
     @Test
+    fun rotationMetadataDifferenceIsRejected() {
+        val expected = signature(video(rotation = 90))
+        val actual = signature(video(rotation = 0))
+
+        assertNotNull(losslessConcatMismatch(expected, actual))
+    }
+
+    @Test
     fun audioSampleRateDifferenceIsRejected() {
         val expected = signature(video(), audio(sampleRate = 48000))
         val actual = signature(video(), audio(sampleRate = 44100))
@@ -83,6 +91,7 @@ class LosslessConcatCompatibilityTest {
         width: Int = 1920,
         height: Int = 1080,
         timeBase: String = "1/90000",
+        rotation: Int = 0,
     ): StreamSignature = StreamSignature(
         type = "video",
         codec = codec,
@@ -92,6 +101,7 @@ class LosslessConcatCompatibilityTest {
         sampleRate = null,
         channels = null,
         timeBase = timeBase,
+        rotation = rotation,
     )
 
     private fun audio(
