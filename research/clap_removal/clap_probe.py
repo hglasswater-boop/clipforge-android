@@ -1,6 +1,7 @@
 """Host-only experiment; no production Android inference or release."""
 import argparse
 import json
+import itertools
 import math
 import time
 import zipfile
@@ -37,6 +38,23 @@ def error_snr_db(wanted, output):
     if power <= 0 or not math.isfinite(power) or not math.isfinite(error):
         raise ValueError("Invalid reference/output")
     return math.inf if error == 0 else 10 * math.log10(power / error)
+
+def oracle_subset_snr_db(wanted, mix, estimates):
+    """Diagnostic only: chooses an ideal stem subset using unavailable ground truth."""
+    wanted = np.asarray(wanted, dtype=np.float64)
+    mix = np.asarray(mix, dtype=np.float64)
+    estimates = np.asarray(estimates, dtype=np.float64)
+    if (wanted.ndim != 1 or wanted.shape != mix.shape or estimates.ndim != 2
+            or estimates.shape[1] != wanted.size or not 1 <= len(estimates) <= 8
+            or not all(np.isfinite(x).all() for x in (wanted, mix, estimates))):
+        raise ValueError("Invalid oracle inputs")
+    clap = mix - wanted
+    choices = np.asarray(list(itertools.product([0, 1], repeat=len(estimates))))
+    gram = estimates @ estimates.T
+    errors = (clap @ clap - 2 * choices @ (estimates @ clap)
+              + np.einsum("ni,ij,nj->n", choices, gram, choices))
+    best = choices[errors.argmin()]
+    return error_snr_db(wanted, mix - best @ estimates)
 
 class Yamnet:
     def __init__(self, path, tf):
@@ -122,6 +140,7 @@ def main():
     result = {"source_seconds": wanted.size / RATE, "processing_seconds": seconds,
               "input_error_snr_db": printable(error_snr_db(wanted, mix)),
               "output_error_snr_db": printable(error_snr_db(wanted, output)),
+              "oracle_subset_snr_db": printable(oracle_subset_snr_db(wanted, mix, estimates)),
               "accepted_windows": sum(d["accepted"] for d in decisions),
               "decisions": decisions}
     (args.output / "metrics.json").write_text(json.dumps(result, indent=2) + "\n")
