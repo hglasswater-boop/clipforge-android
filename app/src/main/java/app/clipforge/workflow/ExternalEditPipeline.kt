@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
+import app.clipforge.media.AudioEnhancementEngine
+import app.clipforge.media.DeepFilterNetStrength
 import app.clipforge.media.FfmpegMediaEngine
 import app.clipforge.media.LosslessCutRequest
 import app.clipforge.media.MediaCommandException
@@ -30,6 +32,10 @@ data class PickedVideo(
     val displayName: String,
     val sizeBytes: Long? = null,
 )
+
+data class AudioEnhancementPreview(val before: File, val after: File) {
+    fun delete() { before.parentFile?.deleteRecursively() }
+}
 
 data class PreparedExternalCutSession(
     val source: PickedVideo,
@@ -232,6 +238,96 @@ class ExternalEditPipeline(
         }
 
         finalizeDirectOutput(destination, remoteDestination, onProgress)
+    }
+
+    /** AI correction is separate from lossless cut/remux. Never re-encode the video. */
+    suspend fun enhanceAudioDirect(
+        source: PickedVideo,
+        outputUri: String,
+        outputName: String,
+        strength: DeepFilterNetStrength,
+        clarifyVoice: Boolean,
+        normalizeVolume: Boolean,
+        onProgress: (String, Int?) -> Unit,
+    ) = withContext(Dispatchers.IO) {
+        val destination = Uri.parse(outputUri)
+        require(Uri.parse(source.uri).normalizeScheme() != destination.normalizeScheme()) { "入力と保存先が同じです" }
+        val engine = AudioEnhancementEngine()
+        val workDir = createWorkDir()
+        try {
+            onProgress("音声を確認しています", 0)
+            val info = openReadDescriptor(source).use { engine.inspect(it.fd) }
+            require(workDir.usableSpace > info.pcmBytesForTwoFiles + 32L * 1024 * 1024) {
+                "音声処理に必要な空き容量が不足しています"
+            }
+            val raw = File(workDir, "original.pcm")
+            val enhanced = File(workDir, "enhanced.pcm")
+            openReadDescriptor(source).use { fd ->
+                engine.decode(fd.fd, info, raw) { onProgress("音声を抽出中", 5 + (it * 20).toInt()) }
+            }
+            require(workDir.usableSpace > raw.length() + 16L * 1024 * 1024) { "音声補正の空き容量不足" }
+            engine.enhance(raw, enhanced, info.channels, strength) {
+                onProgress("AIノイズ除去中", 25 + (it * 45).toInt())
+            }
+            raw.delete()
+            openReadDescriptor(source).use { input ->
+                var output: ParcelFileDescriptor? = openReadWriteDescriptor(destination)
+                try {
+                    engine.mux(input.fd, requireNotNull(output).fd, outputName, enhanced, info, clarifyVoice, normalizeVolume) {
+                        onProgress("映像を無劣化コピー・保存中", 70 + (it * 25).toInt())
+                    }
+                    currentCoroutineContext().ensureActive()
+                    val completed = requireNotNull(output)
+                    output = null
+                    closeOutputOrThrow { completed.close() }
+                } finally {
+                    runCatching { output?.close() }
+                }
+            }
+        } catch (error: Throwable) {
+            abortOutput(destination)
+            throw error
+        } finally {
+            workDir.deleteRecursively()
+        }
+        finalizeDirectOutput(destination, isXFilesRemoteOutput(destination), onProgress)
+    }
+
+    /** Same decoded sample for both sides of the A/B comparison. Caller owns returned files. */
+    suspend fun enhanceAudioPreview(
+        source: PickedVideo,
+        strength: DeepFilterNetStrength,
+        clarifyVoice: Boolean,
+        normalizeVolume: Boolean,
+    ): AudioEnhancementPreview {
+        var completed: AudioEnhancementPreview? = null
+        try {
+            return withContext(Dispatchers.IO) {
+                val engine = AudioEnhancementEngine()
+                val workDir = createWorkDir()
+                try {
+                    val info = openReadDescriptor(source).use { engine.inspect(it.fd) }
+                    val raw = File(workDir, "original.pcm")
+                    val enhanced = File(workDir, "enhanced.pcm")
+                    val before = File(workDir, "before.m4a")
+                    val after = File(workDir, "after.m4a")
+                    openReadDescriptor(source).use { engine.decode(it.fd, info, raw, preview = true) }
+                    engine.enhance(raw, enhanced, info.channels, strength)
+                    engine.previewEncode(raw, before, info.channels, false, false)
+                    engine.previewEncode(enhanced, after, info.channels, clarifyVoice, normalizeVolume)
+                    raw.delete()
+                    enhanced.delete()
+                    currentCoroutineContext().ensureActive()
+                    AudioEnhancementPreview(before, after).also { completed = it }
+                } catch (error: Throwable) {
+                    workDir.deleteRecursively()
+                    throw error
+                }
+            }
+        } catch (error: Throwable) {
+            completed?.delete()
+            throw error
+        }
     }
 
     private suspend fun finalizeDirectOutput(

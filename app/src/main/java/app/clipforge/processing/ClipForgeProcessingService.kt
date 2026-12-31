@@ -15,8 +15,10 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.system.Os
 import android.system.OsConstants
+import app.clipforge.AudioEnhancementSettings
 import app.clipforge.MainActivity
 import app.clipforge.media.CutMode
+import app.clipforge.media.DeepFilterNetStrength
 import app.clipforge.media.FfmpegMediaEngine
 import app.clipforge.media.MediaSegment
 import app.clipforge.workflow.ExternalEditPipeline
@@ -71,6 +73,7 @@ class ClipForgeProcessingService : Service() {
             ACTION_PREPARE_CUT -> "カット編集を準備中"
             ACTION_CONCAT -> "動画を結合中"
             ACTION_REMUX -> "コンテナを変換中"
+            ACTION_AUDIO_ENHANCEMENT -> "音声を補正中"
             ACTION_CUT -> "編集結果を保存中"
             ACTION_SPLIT -> "動画を無劣化分割中"
             else -> return START_NOT_STICKY
@@ -101,12 +104,15 @@ class ClipForgeProcessingService : Service() {
                     contentResolver = contentResolver,
                     uriStrings = providerUrisFor(request),
                 )
-                if (request.action == ACTION_REMUX) requireDistinctRemuxUris(request)
+                if (request.action == ACTION_REMUX || request.action == ACTION_AUDIO_ENHANCEMENT) {
+                    requireDistinctOutputUris(request)
+                }
                 if (redelivered && request.action != ACTION_SPLIT) resetOutputForRedelivery(request, title)
                 when (request.action) {
                     ACTION_PREPARE_CUT -> prepareCut(request, title, pipeline)
                     ACTION_CONCAT -> concat(request, title, pipeline)
                     ACTION_REMUX -> remux(request, title, pipeline)
+                    ACTION_AUDIO_ENHANCEMENT -> enhanceAudio(request, title, pipeline)
                     ACTION_CUT -> cut(request, title, multiCutExporter)
                     ACTION_SPLIT -> split(request, title, pipeline, mediaEngine)
                 }
@@ -236,11 +242,28 @@ class ClipForgeProcessingService : Service() {
         val source = sourceFrom(request)
         val outputUri = requireNotNull(request.getStringExtra(EXTRA_OUTPUT_URI))
         val outputName = requireNotNull(request.getStringExtra(EXTRA_OUTPUT_NAME))
-        requireDistinctRemuxUris(source.uri, outputUri)
+        requireDistinctOutputUris(source.uri, outputUri)
         pipeline.remuxDirect(source, outputUri, outputName) { message, percent ->
             updateProgress(title, message, percent)
         }
         finishSuccess("コンテナ変換が完了しました")
+    }
+
+    private suspend fun enhanceAudio(
+        request: Intent,
+        title: String,
+        pipeline: ExternalEditPipeline,
+    ) {
+        pipeline.enhanceAudioDirect(
+            source = sourceFrom(request),
+            outputUri = requireNotNull(request.getStringExtra(EXTRA_OUTPUT_URI)),
+            outputName = requireNotNull(request.getStringExtra(EXTRA_OUTPUT_NAME)),
+            strength = DeepFilterNetStrength.valueOf(requireNotNull(request.getStringExtra(EXTRA_AUDIO_STRENGTH))),
+            clarifyVoice = request.getBooleanExtra(EXTRA_CLARIFY_VOICE, false),
+            normalizeVolume = request.getBooleanExtra(EXTRA_NORMALIZE_VOLUME, false),
+            onProgress = { message, percent -> updateProgress(title, message, percent) },
+        )
+        finishSuccess("音声を補正した動画を保存しました")
     }
 
     private fun sourceFrom(request: Intent): PickedVideo {
@@ -262,7 +285,7 @@ class ClipForgeProcessingService : Service() {
             request.getStringExtra(EXTRA_OUTPUT_URI)?.let(::add)
         }
 
-        ACTION_REMUX -> listOfNotNull(
+        ACTION_REMUX, ACTION_AUDIO_ENHANCEMENT -> listOfNotNull(
             request.getStringExtra(EXTRA_INPUT_URI),
             request.getStringExtra(EXTRA_OUTPUT_URI),
         )
@@ -301,12 +324,12 @@ class ClipForgeProcessingService : Service() {
         }
     }
 
-    private fun requireDistinctRemuxUris(request: Intent) = requireDistinctRemuxUris(
+    private fun requireDistinctOutputUris(request: Intent) = requireDistinctOutputUris(
         requireNotNull(request.getStringExtra(EXTRA_INPUT_URI)),
         requireNotNull(request.getStringExtra(EXTRA_OUTPUT_URI)),
     )
 
-    private fun requireDistinctRemuxUris(sourceUri: String, outputUri: String) {
+    private fun requireDistinctOutputUris(sourceUri: String, outputUri: String) {
         require(Uri.parse(sourceUri).normalizeScheme() != Uri.parse(outputUri).normalizeScheme()) { "入力と保存先が同じです" }
     }
 
@@ -532,6 +555,7 @@ class ClipForgeProcessingService : Service() {
         private const val ACTION_PREPARE_CUT = "app.clipforge.action.PREPARE_CUT"
         private const val ACTION_CONCAT = "app.clipforge.action.CONCAT"
         private const val ACTION_REMUX = "app.clipforge.action.REMUX"
+        private const val ACTION_AUDIO_ENHANCEMENT = "app.clipforge.action.AUDIO_ENHANCEMENT"
         private const val ACTION_CUT = "app.clipforge.action.CUT"
         private const val ACTION_SPLIT = "app.clipforge.action.SPLIT"
         private const val EXTRA_SPLIT_POINTS = "splitPoints"
@@ -545,6 +569,9 @@ class ClipForgeProcessingService : Service() {
         private const val EXTRA_LOCAL_INPUT = "localInput"
         private const val EXTRA_OUTPUT_URI = "outputUri"
         private const val EXTRA_OUTPUT_NAME = "outputName"
+        private const val EXTRA_AUDIO_STRENGTH = "audioStrength"
+        private const val EXTRA_CLARIFY_VOICE = "clarifyVoice"
+        private const val EXTRA_NORMALIZE_VOLUME = "normalizeVolume"
         private const val EXTRA_DURATION_MS = "durationMs"
         private const val EXTRA_CUT_STARTS = "cutStarts"
         private const val EXTRA_CUT_ENDS = "cutEnds"
@@ -581,6 +608,24 @@ class ClipForgeProcessingService : Service() {
                 .putSource(source)
                 .putExtra(EXTRA_OUTPUT_URI, outputUri)
                 .putExtra(EXTRA_OUTPUT_NAME, outputName)
+            context.startForegroundService(intent)
+        }
+
+        fun startAudioEnhancement(
+            context: Context,
+            source: PickedVideo,
+            outputUri: String,
+            outputName: String,
+            settings: AudioEnhancementSettings,
+        ) {
+            val intent = Intent(context, ClipForgeProcessingService::class.java)
+                .setAction(ACTION_AUDIO_ENHANCEMENT)
+                .putSource(source)
+                .putExtra(EXTRA_OUTPUT_URI, outputUri)
+                .putExtra(EXTRA_OUTPUT_NAME, outputName)
+                .putExtra(EXTRA_AUDIO_STRENGTH, settings.strength.name)
+                .putExtra(EXTRA_CLARIFY_VOICE, settings.clarifyVoice)
+                .putExtra(EXTRA_NORMALIZE_VOLUME, settings.normalizeVolume)
             context.startForegroundService(intent)
         }
 

@@ -57,6 +57,11 @@ android {
         }
     }
 
+    sourceSets.getByName("main") {
+        jniLibs.srcDir(layout.buildDirectory.dir("generated/deepfilternet/jni"))
+        assets.srcDir(layout.buildDirectory.dir("generated/deepfilternet/assets"))
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

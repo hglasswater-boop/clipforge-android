@@ -25,7 +25,7 @@ jobs:
           java-version: '17'
       - uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools
+          packages: platform-tools ndk;28.2.13676358
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
@@ -55,6 +55,10 @@ jobs:
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/clipforge-stable.jks"
+
+      - name: Build DeepFilterNet3 Android libraries
+        if: steps.signing.outputs.ready == 'true'
+        run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash native/deepfilternet/package-android.sh
 
       - name: Build stable-signed debug APK
         if: steps.signing.outputs.ready == 'true'
