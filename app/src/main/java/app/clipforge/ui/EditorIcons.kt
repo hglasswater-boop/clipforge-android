@@ -88,8 +88,8 @@ internal fun EditorIconButton(action: EditorAction, modifier: Modifier = Modifie
     val shape = RoundedCornerShape(12.dp)
     Box(
         modifier = modifier
-            .heightIn(min = 48.dp)
-            .widthIn(min = 48.dp)
+            .heightIn(min = EDITOR_TOUCH_TARGET_DP.dp)
+            .widthIn(min = EDITOR_TOUCH_TARGET_DP.dp)
             .clip(shape)
             .background(if (action.isSelected) scheme.secondaryContainer else scheme.surfaceVariant)
             .border(1.dp, if (action.isSelected) scheme.primary else scheme.outlineVariant, shape)
@@ -121,9 +121,9 @@ internal fun EditorIconButton(action: EditorAction, modifier: Modifier = Modifie
 @Composable
 internal fun EditorToolbar(actions: List<EditorAction>, widthDp: Int) {
     val columns = editorToolbarColumns(widthDp, actions.size)
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(EDITOR_BUTTON_GAP_DP.dp)) {
         actions.chunked(columns).forEach { group ->
-            Row(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(EDITOR_BUTTON_GAP_DP.dp)) {
                 group.forEach { action ->
                     EditorIconButton(action, Modifier.weight(1f))
                 }
