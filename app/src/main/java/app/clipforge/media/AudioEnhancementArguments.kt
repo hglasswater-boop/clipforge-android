@@ -28,7 +28,7 @@ internal fun audioDecodeArguments(inputFd: Int, source: AudioEnhancementSource, 
         "-hide_banner", "-y", "-protocol_whitelist", "file,fd,crypto,data",
         "-copyts", "-fd", inputFd.toString(), "-i", "fd:",
         "-map", "0:${source.audioIndex}",
-        "-af", "aresample=48000:async=1:first_pts=${(source.startSeconds * 48000).roundToLong()}",
+        "-af", "aresample=48000:async=1:first_pts=${(source.startSeconds * 48000).roundToLong()},asetpts=PTS-STARTPTS",
         "-ar", "48000", "-ac", source.channels.toString(),
         "-c:a", "pcm_f32le", "-f", "f32le", rawPath,
     )
