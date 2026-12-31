@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
@@ -102,7 +104,12 @@ private object ClipForgeSelfUpdater {
         }
     }
 
-    suspend fun downloadAndValidate(context: Context, release: ClipForgeRelease): File =
+    suspend fun downloadAndValidate(
+        context: Context,
+        release: ClipForgeRelease,
+        onProgress: (UpdateDownloadProgress) -> Unit,
+        onVerifying: () -> Unit
+    ): File =
         withContext(Dispatchers.IO) {
             val updateDir = File(context.cacheDir, "clipforge-updates").apply { mkdirs() }
             updateDir.listFiles()?.forEach { it.delete() }
@@ -113,13 +120,19 @@ private object ClipForgeSelfUpdater {
             try {
                 val code = connection.responseCode
                 if (code !in 200..299) error("Download HTTP $code")
+                val totalBytes = connection.contentLengthLong.takeIf { it > 0 }
                 connection.inputStream.use { input ->
-                    FileOutputStream(partial).use { output -> input.copyTo(output) }
+                    FileOutputStream(partial).use { output ->
+                        copyUpdateDownload(input, output, totalBytes) { progress ->
+                            withContext(Dispatchers.Main.immediate) { onProgress(progress) }
+                        }
+                    }
                 }
             } finally {
                 connection.disconnect()
             }
 
+            withContext(Dispatchers.Main.immediate) { onVerifying() }
             if (!partial.renameTo(target)) {
                 partial.copyTo(target, overwrite = true)
                 partial.delete()
@@ -295,6 +308,8 @@ private fun UpdateAvailableDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var downloading by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf<UpdateDownloadProgress?>(null) }
+    var verifying by remember { mutableStateOf(false) }
     var preparingInstall by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -310,6 +325,214 @@ private fun UpdateAvailableDialog(
                         "最初の1回だけ、このアプリからのインストールを許可してください。",
                         style = MaterialTheme.typography.bodySmall
                     )
+                }
+                if (downloading) {
+                    Spacer(Modifier.height(12.dp))
+                    val current = progress
+                    val percent = current?.percent
+                    if (verifying) {
+                        Text("APKを確認中…")
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    } else {
+                        Text(if (percent == null) "ダウンロード中…" else "ダウンロード中 ${'
+                    Spacer(Modifier.height(8.dp))
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !downloading && !preparingInstall,
+                onClick = {
+                    if (!ClipForgeSelfUpdater.canInstallPackages(context)) {
+                        ClipForgeSelfUpdater.openInstallPermission(context)
+                        return@TextButton
+                    }
+                    if (downloading || preparingInstall) return@TextButton
+                    downloading = true
+                    progress = null
+                    verifying = false
+                    errorMessage = null
+                    scope.launch {
+                        val apk = runCatching {
+                            ClipForgeSelfUpdater.downloadAndValidate(
+                                context, release,
+                                onProgress = { progress = it },
+                                onVerifying = { verifying = true }
+                            )
+                        }.getOrElse { error ->
+                            downloading = false
+                            progress = null
+                            verifying = false
+                            errorMessage = error.message ?: error.javaClass.simpleName
+                            return@launch
+                        }
+                        downloading = false
+                        progress = null
+                        verifying = false
+                        preparingInstall = true
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                ClipForgeSelfUpdater.launchInstaller(context, apk)
+                            }
+                        }.onSuccess {
+                            onDismiss()
+                        }.onFailure { error ->
+                            preparingInstall = false
+                            errorMessage = error.message ?: error.javaClass.simpleName
+                        }
+                    }
+                }
+            ) {
+                Text(
+                    when {
+                        verifying -> "APKを確認中…"
+                        downloading -> "ダウンロード中…"
+                        preparingInstall -> "インストール準備中…"
+                        !ClipForgeSelfUpdater.canInstallPackages(context) -> "インストール許可を開く"
+                        else -> "更新する"
+                    }
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !downloading && !preparingInstall, onClick = onDismiss) {
+                Text("あとで")
+            }
+        }
+    )
+}
+}percent%" )
+                        Spacer(Modifier.height(6.dp))
+                        if (percent == null) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        } else {
+                            LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+                        }
+                        current?.let { state ->
+                            Spacer(Modifier.height(6.dp))
+                            val received = Formatter.formatFileSize(context, state.downloadedBytes)
+                            val total = state.totalBytes?.let { Formatter.formatFileSize(context, it) }
+                            Text(
+                                if (total == null) received else "${'
+                    Spacer(Modifier.height(8.dp))
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !downloading && !preparingInstall,
+                onClick = {
+                    if (!ClipForgeSelfUpdater.canInstallPackages(context)) {
+                        ClipForgeSelfUpdater.openInstallPermission(context)
+                        return@TextButton
+                    }
+                    scope.launch {
+                        downloading = true
+                        preparingInstall = false
+                        errorMessage = null
+                        val apk = runCatching {
+                            ClipForgeSelfUpdater.downloadAndValidate(context, release)
+                        }.getOrElse { error ->
+                            downloading = false
+                            errorMessage = error.message ?: error.javaClass.simpleName
+                            return@launch
+                        }
+                        downloading = false
+                        preparingInstall = true
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                ClipForgeSelfUpdater.launchInstaller(context, apk)
+                            }
+                        }.onSuccess {
+                            onDismiss()
+                        }.onFailure { error ->
+                            preparingInstall = false
+                            errorMessage = error.message ?: error.javaClass.simpleName
+                        }
+                    }
+                }
+            ) {
+                Text(
+                    when {
+                        downloading -> "ダウンロード中…"
+                        preparingInstall -> "インストール準備中…"
+                        !ClipForgeSelfUpdater.canInstallPackages(context) -> "インストール許可を開く"
+                        else -> "更新する"
+                    }
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !downloading && !preparingInstall, onClick = onDismiss) {
+                Text("あとで")
+            }
+        }
+    )
+}
+}received / ${'
+                    Spacer(Modifier.height(8.dp))
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !downloading && !preparingInstall,
+                onClick = {
+                    if (!ClipForgeSelfUpdater.canInstallPackages(context)) {
+                        ClipForgeSelfUpdater.openInstallPermission(context)
+                        return@TextButton
+                    }
+                    scope.launch {
+                        downloading = true
+                        preparingInstall = false
+                        errorMessage = null
+                        val apk = runCatching {
+                            ClipForgeSelfUpdater.downloadAndValidate(context, release)
+                        }.getOrElse { error ->
+                            downloading = false
+                            errorMessage = error.message ?: error.javaClass.simpleName
+                            return@launch
+                        }
+                        downloading = false
+                        preparingInstall = true
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                ClipForgeSelfUpdater.launchInstaller(context, apk)
+                            }
+                        }.onSuccess {
+                            onDismiss()
+                        }.onFailure { error ->
+                            preparingInstall = false
+                            errorMessage = error.message ?: error.javaClass.simpleName
+                        }
+                    }
+                }
+            ) {
+                Text(
+                    when {
+                        downloading -> "ダウンロード中…"
+                        preparingInstall -> "インストール準備中…"
+                        !ClipForgeSelfUpdater.canInstallPackages(context) -> "インストール許可を開く"
+                        else -> "更新する"
+                    }
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !downloading && !preparingInstall, onClick = onDismiss) {
+                Text("あとで")
+            }
+        }
+    )
+}
+}total",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
                 }
                 errorMessage?.let {
                     Spacer(Modifier.height(8.dp))
