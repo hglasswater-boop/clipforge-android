@@ -3,6 +3,7 @@ package app.clipforge
 import android.content.Context
 import app.clipforge.media.CutMode
 import app.clipforge.media.MediaSegment
+import app.clipforge.media.normalizeSplitPoints
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Base64
@@ -14,6 +15,7 @@ internal data class CutDraft(
     val durationMs: Long,
     val cutRanges: List<MediaSegment>,
     val cutMode: CutMode,
+    val splitPointsMs: List<Long> = emptyList(),
 )
 
 internal class CutDraftStore(context: Context) {
@@ -57,6 +59,7 @@ internal fun cutDraftFrom(editor: TrimEditorState, sourceSizeBytes: Long?): CutD
     durationMs = editor.durationMs,
     cutRanges = editor.cutRanges,
     cutMode = editor.cutMode,
+    splitPointsMs = editor.splitPointsMs,
 )
 
 internal fun CutDraft.restoreInto(editor: TrimEditorState): TrimEditorState {
@@ -72,6 +75,7 @@ internal fun CutDraft.restoreInto(editor: TrimEditorState): TrimEditorState {
         endMs = editor.durationMs,
         cutRanges = validRanges,
         cutMode = cutMode,
+        splitPointsMs = normalizeSplitPoints(editor.durationMs, splitPointsMs),
         editingCutIndex = null,
     )
 }
@@ -96,24 +100,25 @@ internal fun encodeCutDraft(draft: CutDraft): String {
         (draft.sourceSizeBytes ?: -1L).toString(),
         draft.durationMs.toString(),
         draft.cutMode.name,
+        draft.splitPointsMs.joinToString(","),
         ranges,
     ).joinToString("|")
 }
 
 internal fun decodeCutDraft(raw: String): CutDraft? = runCatching {
-    val parts = raw.split('|', limit = 7)
-    require(parts.size == 7)
-    require(parts[0].toInt() == CUT_DRAFT_VERSION)
+    val parts = raw.split('|', limit = 8)
+    val version = parts[0].toInt()
+    require((version == 1 && parts.size == 7) || (version == CUT_DRAFT_VERSION && parts.size == 8))
     val decoder = Base64.getUrlDecoder()
     fun decodeText(value: String): String = String(decoder.decode(value), StandardCharsets.UTF_8)
 
     val sourceSizeValue = parts[3].toLong()
     val durationMs = parts[4].toLong()
     require(durationMs > 0L)
-    val ranges = if (parts[6].isBlank()) {
+    val ranges = if (parts.last().isBlank()) {
         emptyList()
     } else {
-        parts[6].split(',').map { encodedRange ->
+        parts.last().split(',').map { encodedRange ->
             val bounds = encodedRange.split(':', limit = 2)
             require(bounds.size == 2)
             val startMs = bounds[0].toLong()
@@ -130,7 +135,9 @@ internal fun decodeCutDraft(raw: String): CutDraft? = runCatching {
         durationMs = durationMs,
         cutRanges = ranges,
         cutMode = CutMode.valueOf(parts[5]),
+        splitPointsMs = if (version == 1 || parts[6].isBlank()) emptyList()
+            else normalizeSplitPoints(durationMs, parts[6].split(',').map(String::toLong)),
     )
 }.getOrNull()
 
-private const val CUT_DRAFT_VERSION = 1
+private const val CUT_DRAFT_VERSION = 2
