@@ -394,7 +394,7 @@ private fun TrimEditorScreen(viewModel: MainViewModel, state: MainUiState, edito
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(EDITOR_BUTTON_GAP_DP.dp), verticalAlignment = Alignment.CenterVertically) {
                     EditorIconButton(EditorAction("編集を終了", EditorGlyph.BACK, ::requestCloseEditor, enabled))
                     Text(
                         "ClipForge", Modifier.weight(1f).padding(horizontal = 8.dp),
@@ -654,14 +654,18 @@ private fun EditorBoundary(
     onJump: () -> Unit,
 ) {
     Row(
-        modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+        modifier,
+        horizontalArrangement = Arrangement.spacedBy(EDITOR_BUTTON_GAP_DP.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TextButton(
             onClick = onSet, enabled = enabled,
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics {
-                contentDescription = "${label}位置 ${formatTime(timeMs)} を現在位置に設定"
-            },
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .semantics {
+                    contentDescription = "${label}位置 ${formatTime(timeMs)} を現在位置に設定"
+                },
             contentPadding = androidx.compose.foundation.layout.PaddingValues(2.dp),
         ) {
             EditorIcon(glyph, Modifier.size(18.dp))
