@@ -58,8 +58,8 @@ android {
     }
 
     sourceSets.getByName("main") {
-        jniLibs.srcDir(layout.buildDirectory.dir("generated/deepfilternet/jni"))
-        assets.srcDir(layout.buildDirectory.dir("generated/deepfilternet/assets"))
+        jniLibs.srcDir(layout.buildDirectory.dir("generated/deepfilternet/jni").get().asFile)
+        assets.srcDir(layout.buildDirectory.dir("generated/deepfilternet/assets").get().asFile)
     }
 
     buildFeatures {
