@@ -82,14 +82,18 @@ internal fun EditorIcon(glyph: EditorGlyph, modifier: Modifier = Modifier.size(2
 }
 
 @Composable
-internal fun EditorIconButton(action: EditorAction, modifier: Modifier = Modifier) {
+internal fun EditorIconButton(
+    action: EditorAction,
+    modifier: Modifier = Modifier,
+    minButtonWidthDp: Int = EDITOR_TOUCH_TARGET_DP,
+) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(12.dp)
     Box(
         modifier = modifier
             .heightIn(min = EDITOR_TOUCH_TARGET_DP.dp)
-            .widthIn(min = EDITOR_TOUCH_TARGET_DP.dp)
+            .widthIn(min = minButtonWidthDp.dp)
             .clip(shape)
             .background(if (action.isSelected) scheme.secondaryContainer else scheme.surfaceVariant)
             .border(1.dp, if (action.isSelected) scheme.primary else scheme.outlineVariant, shape)
@@ -119,13 +123,17 @@ internal fun EditorIconButton(action: EditorAction, modifier: Modifier = Modifie
 }
 
 @Composable
-internal fun EditorToolbar(actions: List<EditorAction>, widthDp: Int) {
-    val columns = editorToolbarColumns(widthDp, actions.size)
+internal fun EditorToolbar(
+    actions: List<EditorAction>,
+    widthDp: Int,
+    minButtonWidthDp: Int = EDITOR_TOUCH_TARGET_DP,
+) {
+    val columns = editorToolbarColumns(widthDp, actions.size, minButtonWidthDp)
     Column(verticalArrangement = Arrangement.spacedBy(EDITOR_BUTTON_GAP_DP.dp)) {
         actions.chunked(columns).forEach { group ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(EDITOR_BUTTON_GAP_DP.dp)) {
                 group.forEach { action ->
-                    EditorIconButton(action, Modifier.weight(1f))
+                    EditorIconButton(action, Modifier.weight(1f), minButtonWidthDp)
                 }
                 repeat(columns - group.size) { Spacer(Modifier.weight(1f)) }
             }

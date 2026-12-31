@@ -389,7 +389,8 @@ private fun TrimEditorScreen(viewModel: MainViewModel, state: MainUiState, edito
     Scaffold { padding ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding).padding(horizontal = 4.dp)) {
             val widthDp = maxWidth.value.toInt()
-            val previewHeight = editorPreviewHeight(maxHeight.value.toInt(), widthDp, LocalDensity.current.fontScale)
+            val fontScale = LocalDensity.current.fontScale
+            val previewHeight = editorPreviewHeight(maxHeight.value.toInt(), widthDp, fontScale)
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -463,6 +464,7 @@ private fun TrimEditorScreen(viewModel: MainViewModel, state: MainUiState, edito
                             )
                         } + EditorAction("末尾へ", EditorGlyph.END, { jumpTo(editor.durationMs) }, enabled),
                     widthDp,
+                    minButtonWidthDp = editorTransportMinWidth(fontScale),
                 )
                 EditorToolbar(
                     listOf(

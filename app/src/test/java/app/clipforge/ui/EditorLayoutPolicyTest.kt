@@ -4,18 +4,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EditorLayoutPolicyTest {
-    @Test fun transportUsesOneRowOnlyWhenTargetsFit() {
-        assertEquals(8, editorToolbarColumns(412, 8))
-        assertEquals(4, editorToolbarColumns(411, 8))
-        assertEquals(4, editorToolbarColumns(400, 8))
-        assertEquals(4, editorToolbarColumns(384, 8))
-        assertEquals(4, editorToolbarColumns(360, 8))
+    @Test fun otherToolbarsUseOneRowOnlyWhenTargetsFit() {
         assertEquals(6, editorToolbarColumns(360, 6))
         assertEquals(3, editorToolbarColumns(240, 6))
         assertEquals(5, editorToolbarColumns(256, 5))
         assertEquals(3, editorToolbarColumns(255, 5))
         assertEquals(6, editorToolbarColumns(308, 6))
         assertEquals(3, editorToolbarColumns(307, 6))
+    }
+
+    @Test fun transportFitsOnNormalPhonesInOneRow() {
+        val minimum = editorTransportMinWidth(1f)
+        assertEquals(32, minimum)
+        for (width in listOf(284, 312, 352, 360, 384, 400, 412)) {
+            assertEquals(8, editorToolbarColumns(width, 8, minimum))
+        }
+        assertEquals(4, editorToolbarColumns(283, 8, minimum))
+        assertEquals(48, editorTransportMinWidth(2f))
+        assertEquals(4, editorToolbarColumns(352, 8, editorTransportMinWidth(2f)))
+        assertEquals(8, editorToolbarColumns(352, 8, editorTransportMinWidth(1.2f)))
     }
 
     @Test fun toolbarTargetsNeverShrinkBelow48Dp() {
@@ -27,9 +34,10 @@ class EditorLayoutPolicyTest {
 
     @Test fun previewFitsTallScreensAndStaysUsableOnShortScreens() {
         assertEquals(200, editorPreviewHeight(780, 412, 1f))
-        assertEquals(148, editorPreviewHeight(780, 411, 1f))
-        assertEquals(148, editorPreviewHeight(780, 360, 1f))
-        assertEquals(148, editorPreviewHeight(780, 400, 1f))
+        assertEquals(200, editorPreviewHeight(780, 411, 1f))
+        assertEquals(200, editorPreviewHeight(780, 360, 1f))
+        assertEquals(200, editorPreviewHeight(780, 400, 1f))
+        assertEquals(200, editorPreviewHeight(780, 352, 1f))
         assertEquals(120, editorPreviewHeight(520, 360, 1f))
         assertEquals(120, editorPreviewHeight(780, 360, 2f))
     }
