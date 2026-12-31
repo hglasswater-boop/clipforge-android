@@ -94,9 +94,13 @@ XFiles・端末の入力はシーク可能なファイルディスクリプタ�
 - `dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.7`
 - `eu.agno3.jcifs:jcifs-ng:2.1.10`
 
+## AI音声補正（#59、開発中）
+
+動画を1本選び、音声補正カードで弱・中・強、声の明瞭化、音量均一化を設定します。冒頭最大10秒の聴き比べと、元の形式の別名保存が可能な設計です。DeepFilterNet3を端末内で実行し、映像は再エンコードしません。音声1トラック・モノラル/ステレオ・arm64-v8a/x86_64を初回対象とし、非対応入力は明示エラーにします。実機確認・CI・正式リリース未完了。詳細は [仕様](docs/AI_AUDIO_ENHANCEMENT.md)。
+
 ## 開発
 
-JDK 17 と Android SDK 37 が必要です。
+JDK 17 と Android SDK 37 が必要です。AI音声補正を含むAPKにはRust、Android NDK 28.2.13676358も必要です。Gradle実行前に `ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash native/deepfilternet/package-android.sh` でネイティブライブラリを生成します。
 
 ```bash
 gradle :app:testDebugUnitTest :app:assembleDebug

@@ -43,8 +43,9 @@ internal fun AudioEnhancementCard(
             Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("音声補正", style = MaterialTheme.typography.titleMedium)
+            Text("AI音声補正", style = MaterialTheme.typography.titleMedium)
             Text("ノイズ低減の強さ", style = MaterialTheme.typography.labelLarge)
+            Text("音楽や環境音も小さくなる場合があります", style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DeepFilterNetStrength.entries.forEach { level ->
                     FilterChip(

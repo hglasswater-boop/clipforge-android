@@ -35,3 +35,6 @@ for package in sorted(metadata["packages"], key=lambda p: (p["name"],p["version"
         shutil.copyfile(path,target)
 (dest / "DEPENDENCIES.txt").write_text("\n".join(lines)+"\n")
 PYCODE
+
+# Keep the resolved license inventory in CI logs for distribution review.
+cat "$out/assets/third-party/deepfilternet/DEPENDENCIES.txt"
