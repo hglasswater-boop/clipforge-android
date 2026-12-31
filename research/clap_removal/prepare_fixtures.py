@@ -35,7 +35,7 @@ def main():
     t = np.arange(n) / RATE
     rng = np.random.default_rng(64)
     tone = (0.10 * np.sin(2 * np.pi * 220 * t) + 0.06 * np.sin(2 * np.pi * 363 * t)).astype(np.float32)
-    for start in np.arange(0.35, n / RATE, 0.45):
+    for start in np.arange(0.35, min(8, n / RATE), 0.45):
         pos = int(start * RATE)
         length = min(1400, n - pos)
         tone[pos:pos + length] += 0.18 * rng.normal(size=length).astype(np.float32) * np.exp(-np.arange(length) / 180)
