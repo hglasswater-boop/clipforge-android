@@ -12,6 +12,7 @@ class AudioEnhancementArgumentsTest {
         assertTrue(args.windowed(2).contains(listOf("-ac", "2")))
         assertTrue(args.windowed(2).contains(listOf("-ar", "48000")))
         assertTrue(args.windowed(2).contains(listOf("-f", "f32le")))
+        assertTrue(args[args.indexOf("-af") + 1].endsWith(",asetpts=PTS-STARTPTS"))
     }
 
     @Test fun encodePreservesOtherStreamsOrderAndMetadata() {
