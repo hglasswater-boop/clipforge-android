@@ -31,6 +31,14 @@ class OutputFormatPolicyTest {
     }
 
     @Test
+    fun preservesDotsInFilenameStemAndRejectsUnsafeInput() {
+        assertEquals("holiday.2026.mp4", OutputFormatPolicy.withSelectedExtension("holiday.2026", "source.mov", OutputFormat.MP4))
+        assertNull(OutputFormatPolicy.withSelectedExtension("clip.bad/unsafe", "source.mov", OutputFormat.MP4))
+        assertNull(OutputFormatPolicy.withSelectedExtension("clip.", "source.mov", OutputFormat.MP4))
+        assertNull(OutputFormatPolicy.withSelectedExtension("clip.mp4 ", "source.mov", OutputFormat.MP4))
+    }
+
+    @Test
     fun selectedFormatOverridesTypedExtension() {
         assertEquals("my_export.mkv", OutputFormatPolicy.withSelectedExtension("my_export.MOV", "source.mp4", OutputFormat.MKV))
         assertEquals("my_export.mp4", OutputFormatPolicy.withSelectedExtension("my_export.MOV", "source.mp4", OutputFormat.MP4))
