@@ -10,9 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -20,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.clipforge.media.AutoTrimStateStore
 import app.clipforge.processing.AutoTrimAnalysisService
-import app.clipforge.ui.AutoTrimEntryButton
 import app.clipforge.ui.AutoTrimHost
 import app.clipforge.ui.ClipForgeApp
 import app.clipforge.ui.ClipForgeDirectOutputHost
@@ -65,24 +62,8 @@ class MainActivity : ComponentActivity() {
 
             ClipForgeTheme {
                 Box(Modifier.fillMaxSize()) {
-                    Column(
-                        Modifier
-                            .fillMaxSize()
-                            .navigationBarsPadding(),
-                    ) {
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                        ) {
-                            ClipForgeApp(mainViewModel)
-                        }
-                        mainState.trimEditor?.let { editor ->
-                            AutoTrimEntryButton(
-                                editor = editor,
-                                enabled = !mainState.busy,
-                            )
-                        }
+                    Box(Modifier.fillMaxSize().navigationBarsPadding()) {
+                        ClipForgeApp(mainViewModel)
                     }
                     ClipForgeDirectOutputHost(mainViewModel)
                     AutoTrimHost(mainViewModel)

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -56,6 +57,7 @@ import java.util.Locale
 fun AutoTrimEntryButton(
     editor: TrimEditorState,
     enabled: Boolean,
+    onOpen: () -> Unit,
 ) {
     val autoState by AutoTrimStateStore.state.collectAsStateWithLifecycle()
     val currentSession = autoState.sessionPath == editor.sessionPath
@@ -65,6 +67,7 @@ fun AutoTrimEntryButton(
 
     Button(
         onClick = {
+            onOpen()
             if (hasCurrentState) {
                 AutoTrimStateStore.show(editor.sessionPath)
             } else {
@@ -74,6 +77,7 @@ fun AutoTrimEntryButton(
         enabled = enabled,
         modifier = Modifier.fillMaxWidth(),
     ) {
+        EditorIcon(EditorGlyph.WAND, Modifier.size(18.dp))
         Text(
             when {
                 currentSession && autoState.running ->
