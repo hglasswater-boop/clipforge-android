@@ -1,6 +1,6 @@
 import unittest
 import numpy as np
-from clap_probe import eligible, subtract_estimates, error_snr_db
+from clap_probe import eligible, subtract_estimates, error_snr_db, oracle_subset_snr_db
 
 class ClapProbeTest(unittest.TestCase):
     def test_ambiguous_or_nonclap_is_rejected(self):
@@ -30,6 +30,13 @@ class ClapProbeTest(unittest.TestCase):
             subtract_estimates(mix, np.zeros((2, 3)), np.full((2, 3), 1.1))
         with self.assertRaises(ValueError):
             subtract_estimates(mix, np.full((2, 3), np.nan), np.zeros((2, 3)))
+
+    def test_oracle_subset_uses_reference_only_for_evaluation(self):
+        wanted = np.array([1.0, -1.0, 0.5])
+        clap = np.array([0.0, 0.4, 0.0])
+        mix = wanted + clap
+        estimates = np.stack([wanted, clap])
+        self.assertGreater(oracle_subset_snr_db(wanted, mix, estimates), 100)
 
     def test_error_metric_detects_damage_and_improvement(self):
         wanted = np.array([1.0, -1.0])
