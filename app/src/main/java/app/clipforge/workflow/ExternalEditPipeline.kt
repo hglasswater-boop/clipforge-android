@@ -8,6 +8,7 @@ import android.system.Os
 import android.system.OsConstants
 import app.clipforge.media.FfmpegMediaEngine
 import app.clipforge.media.LosslessCutRequest
+import app.clipforge.media.MediaCommandException
 import app.clipforge.media.NamedMediaDescriptor
 import app.clipforge.media.NamedMediaSignature
 import app.clipforge.media.SyncFrameResolver
@@ -15,6 +16,8 @@ import app.clipforge.media.TimelineThumbnailGenerator
 import app.clipforge.media.hasAttachedPicture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -170,7 +173,74 @@ class ExternalEditPipeline(
             workDir.deleteRecursively()
         }
 
+        finalizeDirectOutput(destination, remoteDestination, onProgress)
+    }
+
+    /** Direct single-input remux. Every source stream is copied without trimming or seeking. */
+    suspend fun remuxDirect(
+        source: PickedVideo,
+        outputUri: String,
+        outputName: String,
+        onProgress: (message: String, progressPercent: Int?) -> Unit = { _, _ -> },
+    ) = withContext(Dispatchers.IO) {
+        val destination = Uri.parse(outputUri)
+        require(Uri.parse(source.uri).normalizeScheme() != destination.normalizeScheme()) { "入力と保存先が同じです" }
+        val remoteDestination = isXFilesRemoteOutput(destination)
+        val destinationLabel = if (remoteDestination) "SMB" else "端末"
         try {
+            onProgress("入力を確認しています", 10)
+            val signature = openReadDescriptor(source).use { descriptor ->
+                mediaEngine.probeDescriptor(descriptor.fd, source.displayName)
+            }
+            val inputDescriptor = openReadDescriptor(source)
+            var outputDescriptor: ParcelFileDescriptor? = null
+            try {
+                outputDescriptor = openReadWriteDescriptor(destination)
+                onProgress("無劣化でコンテナ変換を開始しています", 20)
+                mediaEngine.remuxDescriptor(
+                    inputFd = inputDescriptor.fd,
+                    outputFd = outputDescriptor.fd,
+                    outputName = outputName,
+                    expectedDurationMs = signature.durationMs,
+                ) { remuxPercent ->
+                    onProgress(
+                        "無劣化で変換中 ${remuxPercent}% ・ ${destinationLabel}へ保存中",
+                        20 + ((remuxPercent * 75) / 100),
+                    )
+                }
+                currentCoroutineContext().ensureActive()
+                onProgress("出力を確定しています", 96)
+                val completedOutput = requireNotNull(outputDescriptor)
+                outputDescriptor = null
+                closeOutputOrThrow { completedOutput.close() }
+            } catch (error: Throwable) {
+                if (error is MediaCommandException) {
+                    val detail = error.message?.takeIf { it.isNotBlank() } ?: "詳細なし"
+                    throw IOException(
+                        "無劣化のコンテナ変換に失敗しました。出力形式が一部ストリームに対応しない可能性があります。再エンコードやストリーム削除は行いません。FFmpeg詳細: $detail",
+                        error,
+                    )
+                }
+                throw error
+            } finally {
+                runCatching { outputDescriptor?.close() }
+                runCatching { inputDescriptor.close() }
+            }
+        } catch (error: Throwable) {
+            abortOutput(destination)
+            throw error
+        }
+
+        finalizeDirectOutput(destination, remoteDestination, onProgress)
+    }
+
+    private suspend fun finalizeDirectOutput(
+        destination: Uri,
+        remoteDestination: Boolean,
+        onProgress: (String, Int?) -> Unit,
+    ) {
+        try {
+            currentCoroutineContext().ensureActive()
             if (remoteDestination) {
                 onProgress("SMB保存を確定しています", 98)
                 commitRemoteOutput(destination)

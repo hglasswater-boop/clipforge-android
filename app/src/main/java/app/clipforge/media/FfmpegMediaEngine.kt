@@ -108,6 +108,16 @@ private fun escapeConcatPathValue(path: String): String = path.replace("'", "'\\
 
 private val mp4FamilyFormats = setOf("mov", "mp4", "m4a", "3gp", "3g2", "mj2")
 
+/** Arguments for a single-input, descriptor-backed remux with no seek or stream filtering. */
+internal fun fdRemuxArguments(inputFd: Int, outputFd: Int, outputName: String): List<String> =
+    listOf(
+        "-hide_banner", "-y",
+        "-protocol_whitelist", "file,fd,crypto,data",
+        "-fd", inputFd.toString(), "-i", "fd:",
+        "-map", "0", "-c", "copy",
+        "-f", VideoFormat.muxer(outputName), "-fd", outputFd.toString(), "fd:",
+    )
+
 /**
  * Returns a user-facing reason when two inputs cannot be joined safely with stream copy.
  *
@@ -221,6 +231,21 @@ internal fun preservedStreamMapArguments(
 }
 
 class FfmpegMediaEngine {
+
+    /** Copies all streams from one already-open descriptor into the requested output container. */
+    suspend fun remuxDescriptor(
+        inputFd: Int,
+        outputFd: Int,
+        outputName: String,
+        expectedDurationMs: Long? = null,
+        onProgressPercent: (Int) -> Unit = {},
+    ) = withContext(Dispatchers.IO) {
+        runFfmpeg(
+            arguments = fdRemuxArguments(inputFd, outputFd, outputName),
+            expectedDurationMs = expectedDurationMs,
+            onProgressPercent = onProgressPercent,
+        )
+    }
 
     suspend fun probe(file: File): MediaSignature = probePath(file.absolutePath, file.name)
 
