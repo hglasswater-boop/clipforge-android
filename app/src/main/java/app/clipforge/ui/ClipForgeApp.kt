@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,10 +25,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
@@ -38,7 +43,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenu
@@ -66,6 +70,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -354,437 +363,311 @@ private fun TrimEditorScreen(viewModel: MainViewModel, state: MainUiState, edito
         requestCloseEditor()
     }
 
-    Scaffold(
-        bottomBar = {
-            if (!state.busy) {
-                EditorBottomBar(
-                    editingExistingRange = editor.editingCutIndex != null,
-                    canSave = editor.cutRanges.isNotEmpty(),
-                    onCommitRange = viewModel::addCurrentCutRange,
-                    onSave = { viewModel.applyTrim(outputName, outputFormat) },
+    var toolMode by rememberSaveable(editor.sourceUri) {
+        mutableStateOf(if (editor.cutRanges.isEmpty() && editor.splitPointsMs.isNotEmpty())
+            EditorToolMode.SPLIT.name else EditorToolMode.CUT.name)
+    }
+    val mode = EditorToolMode.valueOf(toolMode)
+    var dialog by rememberSaveable(editor.sourceUri) { mutableStateOf("") }
+    var more by remember { mutableStateOf(false) }
+    var fullscreen by rememberSaveable(editor.sourceUri) { mutableStateOf(false) }
+    var conversionFormatName by rememberSaveable(editor.sourceUri) {
+        mutableStateOf(OutputFormatPolicy.defaultForConversion(editor.sourceName).name)
+    }
+    val conversionFormat = OutputFormat.valueOf(conversionFormatName)
+    var conversionName by rememberSaveable(editor.sourceUri) {
+        mutableStateOf(OutputFormatPolicy.name(editor.sourceName, conversionFormat, "_converted").orEmpty())
+    }
+    val enabled = !state.busy
+    val navigationEnabled = enabled && !keyframeNavigationBusy && !state.sceneSearchBusy
+
+    fun pausePreview() {
+        previewSelection = false
+        player.pause()
+    }
+
+    Scaffold { padding ->
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding).padding(horizontal = 4.dp)) {
+            val widthDp = maxWidth.value.toInt()
+            val previewHeight = editorPreviewHeight(maxHeight.value.toInt(), widthDp, LocalDensity.current.fontScale)
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    EditorIconButton(EditorAction("編集を終了", EditorGlyph.BACK, ::requestCloseEditor, enabled))
+                    Text(
+                        "ClipForge", Modifier.weight(1f).padding(horizontal = 8.dp),
+                        style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    EditorIconButton(EditorAction("動画情報と操作説明", EditorGlyph.INFO, { dialog = "info" }))
+                    EditorIconButton(EditorAction("編集設定", EditorGlyph.SETTINGS, { dialog = "settings" }, enabled))
+                    Box {
+                        EditorIconButton(EditorAction("その他の操作", EditorGlyph.MORE, { more = true }, enabled))
+                        DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                            DropdownMenuItem(text = { Text("範囲再生") }, onClick = {
+                                more = false
+                                player.seekTo(editor.startMs)
+                                player.play()
+                                previewSelection = true
+                            })
+                            DropdownMenuItem(text = { Text("新しい範囲") }, onClick = {
+                                more = false
+                                toolMode = EditorToolMode.CUT.name
+                                viewModel.startNewCutRange()
+                            })
+                            DropdownMenuItem(text = { Text("元に戻す") }, enabled = state.canUndoEdit, onClick = {
+                                more = false
+                                viewModel.undoEdit()
+                            })
+                        }
+                    }
+                }
+                if (state.busy) StatusArea(state, viewModel::cancelProcessing)
+                else state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (fullscreen) {
+                    Dialog(onDismissRequest = { fullscreen = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+                        Box(Modifier.fillMaxSize().background(Color.Black)) {
+                            EditorPlayer(player, Modifier.fillMaxSize())
+                            Box(Modifier.align(Alignment.TopEnd)) {
+                                EditorIconButton(EditorAction("全画面を閉じる", EditorGlyph.FULLSCREEN, { fullscreen = false }))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(previewHeight.dp))
+                } else {
+                    Box(Modifier.fillMaxWidth().height(previewHeight.dp).clip(RoundedCornerShape(12.dp))) {
+                        EditorPlayer(player, Modifier.fillMaxSize())
+                        Box(Modifier.align(Alignment.TopEnd)) {
+                            EditorIconButton(EditorAction("全画面表示", EditorGlyph.FULLSCREEN, { fullscreen = true }))
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "${formatTime(playheadMs)} / ${formatTime(editor.durationMs)}",
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text("削除 ${editor.cutRanges.size} / 分割 ${editor.splitPointsMs.size}", style = MaterialTheme.typography.labelSmall)
+                }
+                TrimRangeControls(viewModel, player, editor, playheadMs, state.sceneMarkers, enabled)
+                EditorToolbar(
+                    listOf(EditorAction("先頭へ", EditorGlyph.START, { jumpTo(0L) }, enabled)) +
+                        listOf(-10, -5, -1, 1, 5, 10).map { seconds ->
+                            EditorAction(
+                                if (seconds < 0) "${abs(seconds)}秒戻る" else "${seconds}秒進む",
+                                EditorGlyph.LEFT,
+                                { seekBy(seconds * 1_000L) }, enabled,
+                                seconds = abs(seconds), forward = seconds > 0,
+                            )
+                        } + EditorAction("末尾へ", EditorGlyph.END, { jumpTo(editor.durationMs) }, enabled),
+                    widthDp,
                 )
+                EditorToolbar(
+                    listOf(
+                        EditorAction("前のキーフレーム", EditorGlyph.KEY, { jumpKeyframe(false) }, navigationEnabled, forward = false),
+                        EditorAction("次のキーフレーム", EditorGlyph.KEY, { jumpKeyframe(true) }, navigationEnabled, forward = true),
+                        EditorAction("前のシーン", EditorGlyph.FILM, { jumpSceneCandidate(SceneMarkerKind.SCENE_CHANGE, false) }, navigationEnabled, forward = false),
+                        EditorAction("次のシーン", EditorGlyph.FILM, { jumpSceneCandidate(SceneMarkerKind.SCENE_CHANGE, true) }, navigationEnabled, forward = true),
+                        EditorAction("前の黒画面", EditorGlyph.BLACK, { jumpSceneCandidate(SceneMarkerKind.BLACK, false) }, navigationEnabled, forward = false),
+                        EditorAction("次の黒画面", EditorGlyph.BLACK, { jumpSceneCandidate(SceneMarkerKind.BLACK, true) }, navigationEnabled, forward = true),
+                    ),
+                    widthDp,
+                )
+                if (state.sceneSearchBusy || keyframeNavigationBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    EditorBoundary(
+                        "開始", editor.startMs, EditorGlyph.START, enabled, Modifier.weight(1f),
+                        onSet = { pausePreview(); viewModel.setTrimStartAt(player.currentPosition) },
+                        onJump = { jumpTo(editor.startMs) },
+                    )
+                    EditorBoundary(
+                        "終了", editor.endMs, EditorGlyph.END, enabled, Modifier.weight(1f),
+                        onSet = { pausePreview(); viewModel.setTrimEndAt(player.currentPosition) },
+                        onJump = { jumpTo(editor.endMs) },
+                    )
+                }
+                EditorToolbar(
+                    listOf(
+                        EditorAction("カット範囲モード", EditorGlyph.CUT, { toolMode = EditorToolMode.CUT.name }, enabled, mode == EditorToolMode.CUT),
+                        EditorAction("分割点モード", EditorGlyph.SPLIT, { toolMode = EditorToolMode.SPLIT.name }, enabled, mode == EditorToolMode.SPLIT),
+                        EditorAction("削除・分割リスト", EditorGlyph.TRASH, { dialog = "ranges" }, enabled),
+                        EditorAction("結合する動画を選ぶ", EditorGlyph.LINK, { dialog = "concat" }, enabled),
+                        EditorAction("無劣化形式変換", EditorGlyph.CONVERT, { pausePreview(); dialog = "convert" }, enabled),
+                    ),
+                    widthDp,
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            if (mode == EditorToolMode.SPLIT) {
+                                pausePreview()
+                                viewModel.addSplitPoint(player.currentPosition)
+                            } else viewModel.addCurrentCutRange()
+                        },
+                        enabled = enabled && (mode == EditorToolMode.CUT || playheadMs in 1L until editor.durationMs),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
+                    ) {
+                        EditorIcon(EditorGlyph.ADD, Modifier.size(18.dp))
+                        Text(if (mode == EditorToolMode.SPLIT) "分割点を追加" else if (editor.editingCutIndex != null) "範囲を更新" else "範囲を追加")
+                    }
+                    Button(
+                        onClick = { pausePreview(); dialog = "save" },
+                        enabled = enabled && mode.canSave(editor.cutRanges.size, editor.splitPointsMs.size),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
+                    ) {
+                        EditorIcon(EditorGlyph.SAVE, Modifier.size(18.dp))
+                        Text(if (mode == EditorToolMode.SPLIT) "分割して保存" else "編集結果を保存")
+                    }
+                }
+                AutoTrimEntryButton(editor = editor, enabled = enabled, onOpen = ::pausePreview)
+            }
+        }
+    }
+
+    if (dialog.isNotEmpty()) {
+        val saving = dialog == "save"
+        val converting = dialog == "convert"
+        AlertDialog(
+            onDismissRequest = { dialog = "" },
+            title = {
+                Text(when (dialog) {
+                    "info" -> "動画情報"
+                    "ranges" -> "編集リスト"
+                    "concat" -> "動画を結合"
+                    "convert" -> "無劣化形式変換"
+                    "save" -> if (mode == EditorToolMode.SPLIT) "分割して保存" else "編集結果を保存"
+                    else -> "編集設定"
+                })
+            },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    when (dialog) {
+                        "info" -> {
+                            Text(editor.sourceName)
+                            Text(state.status)
+                            Text("シーン ${state.sceneMarkers.count { it.kind == SceneMarkerKind.SCENE_CHANGE }} / 黒画面 ${state.sceneMarkers.count { it.kind == SceneMarkerKind.BLACK }}")
+                            Text("削除範囲は塗りつぶし、選択範囲は両端線、現在位置は中央線。分割点は太線、候補は細線。")
+                            Text("時刻を押すと現在位置を設定し、右の矢印で設定済み位置へ移動します。")
+                            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        }
+                        "concat" -> Text("編集内容を自動保存して動画選択画面に戻ります。結合する動画を2本以上選んでください。")
+                        "ranges" -> {
+                            CutRangeList(
+                                editor, enabled, state.canUndoEdit,
+                                onSelect = { index ->
+                                    editor.cutRanges.getOrNull(index)?.let { range ->
+                                        jumpTo(range.startMs)
+                                        viewModel.selectCutRange(index)
+                                        toolMode = EditorToolMode.CUT.name
+                                        dialog = ""
+                                    }
+                                },
+                                onRemove = viewModel::removeCutRange,
+                                onClear = viewModel::clearCutRanges,
+                                onUndo = viewModel::undoEdit,
+                            )
+                            Text("分割点 (${editor.splitPointsMs.size})")
+                            editor.splitPointsMs.forEach { point ->
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(onClick = { jumpTo(point); dialog = "" }, modifier = Modifier.weight(1f)) {
+                                        Text(formatTime(point))
+                                    }
+                                    TextButton(onClick = { viewModel.removeSplitPoint(point) }, enabled = enabled) { Text("解除") }
+                                }
+                            }
+                        }
+                        else -> {
+                            if (converting) {
+                                Text("元動画全編を再エンコードせず変換します。削除範囲・分割点には影響しません。")
+                                OutlinedTextField(conversionName, { conversionName = it }, label = { Text("出力ファイル名") }, modifier = Modifier.fillMaxWidth())
+                                OutputFormatSelector(conversionFormat, enabled) { format ->
+                                    conversionFormatName = format.name
+                                    conversionName = OutputFormatPolicy.withSelectedExtension(conversionName, editor.sourceName, format) ?: conversionName
+                                }
+                            } else {
+                                if (!saving || mode == EditorToolMode.CUT) {
+                                    CutModeSelector(editor, enabled, viewModel::setCutMode)
+                                    OutlinedTextField(outputName, { outputName = it }, label = { Text("出力ファイル名") }, modifier = Modifier.fillMaxWidth())
+                                } else {
+                                    Text("元動画全編を ${editor.splitPointsMs.size + 1} 本に分割します。キーフレームにより境界が前後する場合があります。")
+                                }
+                                OutputFormatSelector(outputFormat, enabled) { format ->
+                                    outputFormatName = format.name
+                                    outputName = OutputFormatPolicy.withSelectedExtension(outputName, editor.sourceName, format) ?: outputName
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = enabled || (!saving && !converting && dialog != "concat"),
+                    onClick = {
+                        val action = dialog
+                        dialog = ""
+                        when (action) {
+                            "save" -> if (mode == EditorToolMode.SPLIT) viewModel.requestSplitDestination(outputFormat)
+                                else viewModel.applyTrim(outputName, outputFormat)
+                            "convert" -> viewModel.convertSelected(conversionName, conversionFormat)
+                            "concat" -> requestCloseEditor()
+                        }
+                    },
+                ) { Text(if (saving || converting) "保存先を選ぶ" else if (dialog == "concat") "動画選択へ" else "閉じる") }
+            },
+            dismissButton = {
+                if (saving || converting || dialog == "concat") TextButton(onClick = { dialog = "" }) { Text("キャンセル") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun EditorPlayer(player: ExoPlayer, modifier: Modifier) {
+    AndroidView(
+        factory = { ctx ->
+            PlayerView(ctx).apply {
+                this.player = player
+                useController = true
+                controllerShowTimeoutMs = 0
+                showController()
             }
         },
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item {
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("カット・分割編集", style = MaterialTheme.typography.headlineMedium)
-                        Text(
-                            editor.sourceName,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Text(
-                            "切断点とカット方式はアプリ内に自動保存されます",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    TextButton(onClick = ::requestCloseEditor, enabled = !state.busy) {
-                        Text("終了")
-                    }
-                }
-            }
-            if (state.busy) {
-                item { StatusArea(state, viewModel::cancelProcessing) }
-            }
-            item {
-                AndroidView(
-                    factory = { ctx ->
-                        PlayerView(ctx).apply {
-                            this.player = player
-                            useController = true
-                        }
-                    },
-                    update = { it.player = player },
-                    modifier = Modifier.fillMaxWidth().height(240.dp),
-                )
-            }
-            item {
-                EditorTransportControls(
-                    playheadMs = playheadMs,
-                    durationMs = editor.durationMs,
-                    enabled = !state.busy,
-                    keyframeNavigationBusy = keyframeNavigationBusy,
-                    sceneNavigationBusy = state.sceneSearchBusy,
-                    sceneMarkerCount = state.sceneMarkers.count { it.kind == SceneMarkerKind.SCENE_CHANGE },
-                    blackMarkerCount = state.sceneMarkers.count { it.kind == SceneMarkerKind.BLACK },
-                    onJumpStart = { jumpTo(0L) },
-                    onJumpEnd = { jumpTo(editor.durationMs) },
-                    onSeekBy = ::seekBy,
-                    onPreviousKeyframe = { jumpKeyframe(false) },
-                    onNextKeyframe = { jumpKeyframe(true) },
-                    onPreviousScene = { jumpSceneCandidate(SceneMarkerKind.SCENE_CHANGE, false) },
-                    onNextScene = { jumpSceneCandidate(SceneMarkerKind.SCENE_CHANGE, true) },
-                    onPreviousBlack = { jumpSceneCandidate(SceneMarkerKind.BLACK, false) },
-                    onNextBlack = { jumpSceneCandidate(SceneMarkerKind.BLACK, true) },
-                    onSetIn = {
-                        player.pause()
-                        viewModel.setTrimStartAt(player.currentPosition)
-                    },
-                    onSetOut = {
-                        player.pause()
-                        viewModel.setTrimEndAt(player.currentPosition)
-                    },
-                )
-            }
-            item {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(
-                        Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text("削除する範囲", style = MaterialTheme.typography.titleMedium)
-                        CutModeSelector(
-                            editor = editor,
-                            enabled = !state.busy,
-                            onMode = viewModel::setCutMode,
-                        )
-                        TrimRangeControls(
-                            viewModel = viewModel,
-                            player = player,
-                            editor = editor,
-                            playheadMs = playheadMs,
-                            sceneMarkers = state.sceneMarkers,
-                        )
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    previewSelection = false
-                                    player.pause()
-                                    player.seekTo(editor.startMs)
-                                },
-                                enabled = !state.busy,
-                                modifier = Modifier.weight(1f),
-                            ) { Text("開始へ") }
-                            OutlinedButton(
-                                onClick = {
-                                    player.seekTo(editor.startMs)
-                                    player.play()
-                                    previewSelection = true
-                                },
-                                enabled = !state.busy,
-                                modifier = Modifier.weight(1f),
-                            ) { Text("範囲再生") }
-                            OutlinedButton(
-                                onClick = {
-                                    previewSelection = false
-                                    player.pause()
-                                    player.seekTo(editor.endMs.coerceAtMost(editor.durationMs))
-                                },
-                                enabled = !state.busy,
-                                modifier = Modifier.weight(1f),
-                            ) { Text("終了へ") }
-                        }
-                        if (editor.editingCutIndex != null) {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    "#${editor.editingCutIndex + 1} を編集中",
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                                TextButton(onClick = viewModel::startNewCutRange) {
-                                    Text("新しい範囲")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            item {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(
-                        Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text("分割", style = MaterialTheme.typography.titleMedium)
-                        Text("削除範囲に関係なく元動画全編を無劣化分割します。キーフレームにより位置が前後する場合があります。出力形式は下の設定を使います。")
-                        OutlinedButton(
-                            onClick = {
-                                previewSelection = false
-                                player.pause()
-                                viewModel.addSplitPoint(player.currentPosition)
-                            },
-                            enabled = !state.busy && playheadMs > 0L && playheadMs < editor.durationMs,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text("現在位置で分割点を追加") }
-                        editor.splitPointsMs.forEach { point ->
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                TextButton(onClick = { jumpTo(point) }, enabled = !state.busy) {
-                                    Text(formatTime(point))
-                                }
-                                TextButton(onClick = { viewModel.removeSplitPoint(point) }, enabled = !state.busy) {
-                                    Text("解除")
-                                }
-                            }
-                        }
-                        Button(
-                            onClick = { viewModel.requestSplitDestination(outputFormat) },
-                            enabled = !state.busy && editor.splitPointsMs.isNotEmpty(),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text("${editor.splitPointsMs.size + 1}本に分割して保存") }
-                    }
-                }
-            }
-            item {
-                CutRangeList(
-                    editor = editor,
-                    enabled = !state.busy,
-                    canUndo = state.canUndoEdit,
-                    onSelect = { index ->
-                        editor.cutRanges.getOrNull(index)?.let { range ->
-                            previewSelection = false
-                            player.pause()
-                            player.seekTo(range.startMs)
-                            playheadMs = range.startMs
-                            viewModel.selectCutRange(index)
-                        }
-                    },
-                    onRemove = viewModel::removeCutRange,
-                    onClear = viewModel::clearCutRanges,
-                    onUndo = viewModel::undoEdit,
-                )
-            }
-            item {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(
-                        Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text("書き出し", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            if (editor.cutMode == CutMode.SMART) {
-                                "正確カット: 指定位置どおり、境界だけ再エンコード"
-                            } else {
-                                "完全無劣化: 再エンコードなし、キーフレーム単位"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        OutlinedTextField(
-                            value = outputName,
-                            onValueChange = { outputName = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("出力ファイル名") },
-                            placeholder = { Text("空欄なら元ファイル名-cut") },
-                            enabled = !state.busy,
-                        )
-                        OutputFormatSelector(
-                            selected = outputFormat,
-                            enabled = !state.busy,
-                            onSelected = { format ->
-                                outputFormatName = format.name
-                                outputName = OutputFormatPolicy.withSelectedExtension(outputName, editor.sourceName, format)
-                                    ?: outputName
-                            },
-                        )
-                    }
-                }
-            }
-            if (!state.busy) {
-                item { StatusArea(state, viewModel::cancelProcessing) }
-            }
-        }
-    }
+        update = { it.player = player },
+        onRelease = { it.player = null },
+        modifier = modifier,
+    )
 }
 
 @Composable
-private fun EditorBottomBar(
-    editingExistingRange: Boolean,
-    canSave: Boolean,
-    onCommitRange: () -> Unit,
-    onSave: () -> Unit,
-) {
-    Surface(tonalElevation = 6.dp, shadowElevation = 6.dp) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OutlinedButton(
-                onClick = onCommitRange,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(if (editingExistingRange) "範囲を更新" else "範囲を追加")
-            }
-            Button(
-                onClick = onSave,
-                enabled = canSave,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text("編集結果を保存")
-            }
-        }
-    }
-}
-
-@Composable
-private fun EditorTransportControls(
-    playheadMs: Long,
-    durationMs: Long,
+private fun EditorBoundary(
+    label: String,
+    timeMs: Long,
+    glyph: EditorGlyph,
     enabled: Boolean,
-    keyframeNavigationBusy: Boolean,
-    sceneNavigationBusy: Boolean,
-    sceneMarkerCount: Int,
-    blackMarkerCount: Int,
-    onJumpStart: () -> Unit,
-    onJumpEnd: () -> Unit,
-    onSeekBy: (Long) -> Unit,
-    onPreviousKeyframe: () -> Unit,
-    onNextKeyframe: () -> Unit,
-    onPreviousScene: () -> Unit,
-    onNextScene: () -> Unit,
-    onPreviousBlack: () -> Unit,
-    onNextBlack: () -> Unit,
-    onSetIn: () -> Unit,
-    onSetOut: () -> Unit,
+    modifier: Modifier,
+    onSet: () -> Unit,
+    onJump: () -> Unit,
 ) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(
-            Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+    Row(
+        modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextButton(
+            onClick = onSet, enabled = enabled,
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics {
+                contentDescription = "${label}位置 ${formatTime(timeMs)} を現在位置に設定"
+            },
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(2.dp),
         ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("現在位置", style = MaterialTheme.typography.labelLarge)
-                Text(
-                    "${formatTime(playheadMs)} / ${formatTime(durationMs)}",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            }
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onJumpStart,
-                    enabled = enabled,
-                    modifier = Modifier.weight(1f),
-                ) { Text("⏮ 先頭へ") }
-                OutlinedButton(
-                    onClick = onJumpEnd,
-                    enabled = enabled,
-                    modifier = Modifier.weight(1f),
-                ) { Text("末尾へ ⏭") }
-            }
-            listOf(10L, 5L, 1L).forEach { seconds ->
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = { onSeekBy(-seconds * 1_000L) },
-                        enabled = enabled,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("◀ ${seconds}秒")
-                    }
-                    OutlinedButton(
-                        onClick = { onSeekBy(seconds * 1_000L) },
-                        enabled = enabled,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("${seconds}秒 ▶")
-                    }
-                }
-            }
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onPreviousKeyframe,
-                    enabled = enabled && !keyframeNavigationBusy && !sceneNavigationBusy,
-                    modifier = Modifier.weight(1f),
-                ) { Text("前のキーフレーム") }
-                OutlinedButton(
-                    onClick = onNextKeyframe,
-                    enabled = enabled && !keyframeNavigationBusy && !sceneNavigationBusy,
-                    modifier = Modifier.weight(1f),
-                ) { Text("次のキーフレーム") }
-            }
-            Text(
-                "カット候補  シーン $sceneMarkerCount / 黒画面 $blackMarkerCount",
-                style = MaterialTheme.typography.labelLarge,
-            )
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onPreviousScene,
-                    enabled = enabled && !keyframeNavigationBusy && !sceneNavigationBusy,
-                    modifier = Modifier.weight(1f),
-                ) { Text("◀ 前のシーン") }
-                OutlinedButton(
-                    onClick = onNextScene,
-                    enabled = enabled && !keyframeNavigationBusy && !sceneNavigationBusy,
-                    modifier = Modifier.weight(1f),
-                ) { Text("次のシーン ▶") }
-            }
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onPreviousBlack,
-                    enabled = enabled && !keyframeNavigationBusy && !sceneNavigationBusy,
-                    modifier = Modifier.weight(1f),
-                ) { Text("◀ 前の黒画面") }
-                OutlinedButton(
-                    onClick = onNextBlack,
-                    enabled = enabled && !keyframeNavigationBusy && !sceneNavigationBusy,
-                    modifier = Modifier.weight(1f),
-                ) { Text("次の黒画面 ▶") }
-            }
-            if (sceneNavigationBusy) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text("周辺だけ解析して候補を蓄積しています", style = MaterialTheme.typography.bodySmall)
-            }
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    onClick = onSetIn,
-                    enabled = enabled,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("開始位置に設定")
-                }
-                Button(
-                    onClick = onSetOut,
-                    enabled = enabled,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("終了位置に設定")
-                }
-            }
+            EditorIcon(glyph, Modifier.size(18.dp))
+            Text(formatTime(timeMs), style = MaterialTheme.typography.labelMedium)
         }
+        EditorIconButton(EditorAction("${label}位置へ移動", EditorGlyph.RIGHT, onJump, enabled))
     }
 }
 
@@ -1114,12 +997,19 @@ private fun TrimRangeControls(
     editor: TrimEditorState,
     playheadMs: Long,
     sceneMarkers: List<SceneMarker>,
+    enabled: Boolean,
 ) {
     val duration = editor.durationMs.coerceAtLeast(1L)
     val startFraction = (editor.startMs.toDouble() / duration).toFloat().coerceIn(0f, 1f)
     val endFraction = (editor.endMs.toDouble() / duration).toFloat().coerceIn(0f, 1f)
 
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            (0..4).forEach { tick ->
+                val seconds = (duration / 4 * tick) / 1000
+                Text("${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", style = MaterialTheme.typography.labelSmall)
+            }
+        }
         TimelineThumbnailStrip(
             paths = editor.thumbnailPaths,
             durationMs = duration,
@@ -1130,16 +1020,15 @@ private fun TrimRangeControls(
             splitPointsMs = editor.splitPointsMs,
             sceneMarkers = sceneMarkers,
             onSeek = { targetMs ->
-                player.pause()
-                player.seekTo(targetMs)
+                if (enabled) {
+                    player.pause()
+                    player.seekTo(targetMs)
+                }
             },
-        )
-        Text(
-            "削除範囲は塗りつぶし、選択範囲は両端線、現在位置は中央線。分割点は太線、蓄積したシーン/黒画面候補は細線で残します。",
-            style = MaterialTheme.typography.bodySmall,
         )
         RangeSlider(
             value = startFraction..endFraction,
+            enabled = enabled,
             onValueChange = { range ->
                 val requestedStart = (range.start * duration).roundToLong()
                 val requestedEnd = (range.endInclusive * duration).roundToLong()
@@ -1152,14 +1041,6 @@ private fun TrimRangeControls(
             },
             onValueChangeFinished = viewModel::snapTrimRangeToKeyframes,
             valueRange = 0f..1f,
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("開始 ${formatTime(editor.startMs)}")
-            Text("終了 ${formatTime(editor.endMs)}")
-        }
-        Text(
-            "選択 ${formatTime(editor.endMs - editor.startMs)} / 全体 ${formatTime(editor.durationMs)}",
-            style = MaterialTheme.typography.bodySmall,
         )
     }
 }
@@ -1176,6 +1057,7 @@ private fun TimelineThumbnailStrip(
     sceneMarkers: List<SceneMarker>,
     onSeek: (Long) -> Unit,
 ) {
+    val currentOnSeek by rememberUpdatedState(onSeek)
     val slots = if (paths.isEmpty()) List(8) { "" } else paths
     val placeholder = MaterialTheme.colorScheme.surfaceVariant
     val cutColor = MaterialTheme.colorScheme.error.copy(alpha = 0.34f)
@@ -1188,7 +1070,7 @@ private fun TimelineThumbnailStrip(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(76.dp)
+            .height(48.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(placeholder)
             .pointerInput(durationMs) {
@@ -1198,7 +1080,7 @@ private fun TimelineThumbnailStrip(
                     val targetMs = (durationMs.toDouble() * fraction.toDouble())
                         .roundToLong()
                         .coerceIn(0L, durationMs)
-                    onSeek(targetMs)
+                    currentOnSeek(targetMs)
                 }
             },
     ) {
@@ -1258,6 +1140,11 @@ private fun TimelineThumbnailStrip(
 
             val startX = xFor(selectionStartMs)
             val endX = xFor(selectionEndMs)
+            drawRect(
+                color = selectionColor.copy(alpha = .22f),
+                topLeft = Offset(startX, 0f),
+                size = Size((endX - startX).coerceAtLeast(0f), size.height),
+            )
             drawLine(
                 color = selectionColor,
                 start = Offset(startX, 0f),
