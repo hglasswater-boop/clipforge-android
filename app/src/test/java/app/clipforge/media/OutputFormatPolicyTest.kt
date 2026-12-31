@@ -7,7 +7,7 @@ import org.junit.Test
 class OutputFormatPolicyTest {
     @Test
     fun originalPreservesSourceExtensionAndUsesOperationSuffix() {
-        assertEquals("clip_concat.MP4", OutputFormatPolicy.name("clip.MP4", OutputFormat.ORIGINAL, "_concat"))
+        assertEquals("clip_concat.mp4", OutputFormatPolicy.name("clip.MP4", OutputFormat.ORIGINAL, "_concat"))
         assertEquals("clip-cut.mkv", OutputFormatPolicy.name("clip.mkv", OutputFormat.ORIGINAL, "-cut"))
     }
 
@@ -20,6 +20,7 @@ class OutputFormatPolicyTest {
     @Test
     fun conversionDefaultIsMp4ExceptMp4InputDefaultsToMov() {
         assertEquals(OutputFormat.MP4, OutputFormatPolicy.defaultForConversion("clip.mkv"))
+        assertEquals(OutputFormat.MP4, OutputFormatPolicy.defaultForConversion("clip.mov"))
         assertEquals(OutputFormat.MOV, OutputFormatPolicy.defaultForConversion("clip.MP4"))
     }
 
@@ -27,5 +28,11 @@ class OutputFormatPolicyTest {
     fun unsupportedSourceExtensionCannotUseOriginalFormat() {
         assertNull(OutputFormatPolicy.name("clip.avi", OutputFormat.ORIGINAL, "_converted"))
         assertEquals("clip_converted.mp4", OutputFormatPolicy.name("clip.avi", OutputFormat.MP4, "_converted"))
+    }
+
+    @Test
+    fun selectedFormatOverridesTypedExtension() {
+        assertEquals("my_export.mkv", OutputFormatPolicy.withSelectedExtension("my_export.MOV", "source.mp4", OutputFormat.MKV))
+        assertEquals("my_export.mp4", OutputFormatPolicy.withSelectedExtension("my_export.MOV", "source.mp4", OutputFormat.MP4))
     }
 }
