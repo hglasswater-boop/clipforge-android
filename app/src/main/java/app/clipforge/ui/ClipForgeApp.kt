@@ -381,7 +381,7 @@ private fun TrimEditorScreen(viewModel: MainViewModel, state: MainUiState, edito
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("カット編集", style = MaterialTheme.typography.headlineMedium)
+                        Text("カット・分割編集", style = MaterialTheme.typography.headlineMedium)
                         Text(
                             editor.sourceName,
                             maxLines = 1,
@@ -507,6 +507,45 @@ private fun TrimEditorScreen(viewModel: MainViewModel, state: MainUiState, edito
                                 }
                             }
                         }
+                    }
+                }
+            }
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(
+                        Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("分割", style = MaterialTheme.typography.titleMedium)
+                        Text("削除範囲に関係なく元動画全編を無劣化分割します。キーフレームにより位置が前後する場合があります。出力形式は下の設定を使います。")
+                        OutlinedButton(
+                            onClick = {
+                                previewSelection = false
+                                player.pause()
+                                viewModel.addSplitPoint(player.currentPosition)
+                            },
+                            enabled = !state.busy && playheadMs > 0L && playheadMs < editor.durationMs,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("現在位置で分割点を追加") }
+                        editor.splitPointsMs.forEach { point ->
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                TextButton(onClick = { jumpTo(point) }, enabled = !state.busy) {
+                                    Text(formatTime(point))
+                                }
+                                TextButton(onClick = { viewModel.removeSplitPoint(point) }, enabled = !state.busy) {
+                                    Text("解除")
+                                }
+                            }
+                        }
+                        Button(
+                            onClick = { viewModel.requestSplitDestination(outputFormat) },
+                            enabled = !state.busy && editor.splitPointsMs.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("${editor.splitPointsMs.size + 1}本に分割して保存") }
                     }
                 }
             }
@@ -905,7 +944,7 @@ private fun EditCard(
                         onRemove = onRemoveSelected,
                     )
                     Button(onClick = onOpenTrim, enabled = enabled) {
-                        Text("カット編集を開く")
+                        Text("カット・分割編集を開く")
                     }
                     OutputFormatSelector(outputFormat, enabled, onOutputFormat)
                     OutlinedTextField(
@@ -1088,6 +1127,7 @@ private fun TrimRangeControls(
             selectionStartMs = editor.startMs,
             selectionEndMs = editor.endMs,
             cutRanges = editor.cutRanges,
+            splitPointsMs = editor.splitPointsMs,
             sceneMarkers = sceneMarkers,
             onSeek = { targetMs ->
                 player.pause()
@@ -1095,7 +1135,7 @@ private fun TrimRangeControls(
             },
         )
         Text(
-            "削除範囲は塗りつぶし、選択範囲は両端線、現在位置は中央線。蓄積したシーン/黒画面候補も細線で残します。",
+            "削除範囲は塗りつぶし、選択範囲は両端線、現在位置は中央線。分割点は太線、蓄積したシーン/黒画面候補は細線で残します。",
             style = MaterialTheme.typography.bodySmall,
         )
         RangeSlider(
@@ -1132,6 +1172,7 @@ private fun TimelineThumbnailStrip(
     selectionStartMs: Long,
     selectionEndMs: Long,
     cutRanges: List<MediaSegment>,
+    splitPointsMs: List<Long>,
     sceneMarkers: List<SceneMarker>,
     onSeek: (Long) -> Unit,
 ) {
@@ -1142,6 +1183,7 @@ private fun TimelineThumbnailStrip(
     val playheadColor = MaterialTheme.colorScheme.onSurface
     val sceneColor = MaterialTheme.colorScheme.tertiary
     val blackColor = MaterialTheme.colorScheme.outline
+    val splitColor = MaterialTheme.colorScheme.secondary
 
     Box(
         modifier = Modifier
@@ -1207,6 +1249,11 @@ private fun TimelineThumbnailStrip(
                     end = Offset(markerX, size.height),
                     strokeWidth = 2f,
                 )
+            }
+
+            splitPointsMs.forEach { point ->
+                val x = xFor(point)
+                drawLine(splitColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 6f)
             }
 
             val startX = xFor(selectionStartMs)

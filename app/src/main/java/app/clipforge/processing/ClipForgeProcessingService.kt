@@ -22,6 +22,7 @@ import app.clipforge.media.MediaSegment
 import app.clipforge.workflow.ExternalEditPipeline
 import app.clipforge.workflow.MultiCutExporter
 import app.clipforge.workflow.PickedVideo
+import app.clipforge.workflow.SplitExporter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -71,6 +72,7 @@ class ClipForgeProcessingService : Service() {
             ACTION_CONCAT -> "動画を結合中"
             ACTION_REMUX -> "コンテナを変換中"
             ACTION_CUT -> "編集結果を保存中"
+            ACTION_SPLIT -> "動画を無劣化分割中"
             else -> return START_NOT_STICKY
         }
         val initialPercent = if (request.action == ACTION_CUT) 0 else null
@@ -100,12 +102,13 @@ class ClipForgeProcessingService : Service() {
                     uriStrings = providerUrisFor(request),
                 )
                 if (request.action == ACTION_REMUX) requireDistinctRemuxUris(request)
-                if (redelivered) resetOutputForRedelivery(request, title)
+                if (redelivered && request.action != ACTION_SPLIT) resetOutputForRedelivery(request, title)
                 when (request.action) {
                     ACTION_PREPARE_CUT -> prepareCut(request, title, pipeline)
                     ACTION_CONCAT -> concat(request, title, pipeline)
                     ACTION_REMUX -> remux(request, title, pipeline)
                     ACTION_CUT -> cut(request, title, multiCutExporter)
+                    ACTION_SPLIT -> split(request, title, pipeline, mediaEngine)
                 }
             } catch (error: Throwable) {
                 val timeoutMessage = timeoutFailure
@@ -129,7 +132,7 @@ class ClipForgeProcessingService : Service() {
                 stopSelf()
             }
         }
-        return START_REDELIVER_INTENT
+        return if (request.action == ACTION_SPLIT) START_NOT_STICKY else START_REDELIVER_INTENT
     }
 
     private suspend fun prepareCut(
@@ -206,6 +209,25 @@ class ClipForgeProcessingService : Service() {
         finishSuccess("編集結果を保存しました")
     }
 
+    private suspend fun split(
+        request: Intent,
+        title: String,
+        pipeline: ExternalEditPipeline,
+        mediaEngine: FfmpegMediaEngine,
+    ) {
+        val sessionPath = requireNotNull(request.getStringExtra(EXTRA_SESSION_PATH))
+        val result = SplitExporter(cacheDir, applicationContext, mediaEngine).export(
+            source = sourceFrom(request),
+            localInputPath = request.getStringExtra(EXTRA_LOCAL_INPUT),
+            treeUri = requireNotNull(request.getStringExtra(EXTRA_OUTPUT_URI)),
+            outputName = requireNotNull(request.getStringExtra(EXTRA_OUTPUT_NAME)),
+            durationMs = request.getLongExtra(EXTRA_DURATION_MS, -1L),
+            points = request.getLongArrayExtra(EXTRA_SPLIT_POINTS)?.toList().orEmpty(),
+        ) { message, percent -> updateProgress(title, message, percent) }
+        pipeline.discardPreparedSession(sessionPath)
+        finishSuccess(result)
+    }
+
     private suspend fun remux(
         request: Intent,
         title: String,
@@ -245,7 +267,7 @@ class ClipForgeProcessingService : Service() {
             request.getStringExtra(EXTRA_OUTPUT_URI),
         )
 
-        ACTION_CUT -> buildList {
+        ACTION_CUT, ACTION_SPLIT -> buildList {
             if (request.getStringExtra(EXTRA_LOCAL_INPUT) == null) {
                 request.getStringExtra(EXTRA_INPUT_URI)?.let(::add)
             }
@@ -511,6 +533,8 @@ class ClipForgeProcessingService : Service() {
         private const val ACTION_CONCAT = "app.clipforge.action.CONCAT"
         private const val ACTION_REMUX = "app.clipforge.action.REMUX"
         private const val ACTION_CUT = "app.clipforge.action.CUT"
+        private const val ACTION_SPLIT = "app.clipforge.action.SPLIT"
+        private const val EXTRA_SPLIT_POINTS = "splitPoints"
         private const val ACTION_CANCEL = "app.clipforge.action.CANCEL"
         private const val EXTRA_INPUT_URI = "inputUri"
         private const val EXTRA_INPUT_NAME = "inputName"
@@ -557,6 +581,29 @@ class ClipForgeProcessingService : Service() {
                 .putSource(source)
                 .putExtra(EXTRA_OUTPUT_URI, outputUri)
                 .putExtra(EXTRA_OUTPUT_NAME, outputName)
+            context.startForegroundService(intent)
+        }
+
+        fun startSplit(
+            context: Context,
+            source: PickedVideo,
+            sessionPath: String,
+            localInputPath: String?,
+            outputTreeUri: String,
+            outputName: String,
+            durationMs: Long,
+            points: List<Long>,
+        ) {
+            require(points.isNotEmpty()) { "分割点がありません" }
+            val intent = Intent(context, ClipForgeProcessingService::class.java)
+                .setAction(ACTION_SPLIT)
+                .putSource(source)
+                .putExtra(EXTRA_SESSION_PATH, sessionPath)
+                .putExtra(EXTRA_OUTPUT_URI, outputTreeUri)
+                .putExtra(EXTRA_OUTPUT_NAME, outputName)
+                .putExtra(EXTRA_DURATION_MS, durationMs)
+                .putExtra(EXTRA_SPLIT_POINTS, points.toLongArray())
+            localInputPath?.let { intent.putExtra(EXTRA_LOCAL_INPUT, it) }
             context.startForegroundService(intent)
         }
 

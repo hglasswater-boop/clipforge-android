@@ -14,6 +14,7 @@ import app.clipforge.media.VideoFormat
 import app.clipforge.media.OutputFormat
 import app.clipforge.media.OutputFormatPolicy
 import app.clipforge.media.normalizeCutRanges
+import app.clipforge.media.normalizeSplitPoints
 import app.clipforge.media.rangeAfterSettingEnd
 import app.clipforge.media.rangeAfterSettingStart
 import app.clipforge.media.remainingSegments
@@ -52,6 +53,7 @@ data class TrimEditorState(
     val cutRanges: List<MediaSegment> = emptyList(),
     val cutMode: CutMode = CutMode.SMART,
     val editingCutIndex: Int? = null,
+    val splitPointsMs: List<Long> = emptyList(),
 ) {
     val removedDurationMs: Long
         get() = cutRanges.sumOf(MediaSegment::durationMs)
@@ -66,7 +68,7 @@ data class PendingOutput(
     val mimeType: String,
 )
 
-enum class PendingDestinationKind { CONCAT, CUT, REMUX }
+enum class PendingDestinationKind { CONCAT, CUT, REMUX, SPLIT }
 
 data class PendingDestinationRequest(
     val token: Long,
@@ -169,7 +171,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 status = if (savedDraft != null && restoredEditor.cutRanges.isNotEmpty()) {
                                     "前回の削除範囲を自動復元しました（${restoredEditor.cutRanges.size}箇所）"
                                 } else {
-                                    "削除したい範囲を選んで追加してください。切断点は自動保存されます"
+                                    "削除範囲または分割点を指定してください。切断点は自動保存されます"
                                 },
                                 error = null,
                             )
@@ -348,6 +350,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         requestDestination(PendingDestinationKind.CUT, outputName, editor.sourceName, outputFormat, "-cut")
     }
 
+    fun addSplitPoint(positionMs: Long) {
+        if (_uiState.value.busy) return
+        _uiState.update { state ->
+            val editor = state.trimEditor ?: return@update state
+            val points = normalizeSplitPoints(editor.durationMs, editor.splitPointsMs + positionMs)
+            if (points == editor.splitPointsMs) return@update state
+            recordEditUndo(editor)
+            state.copy(trimEditor = editor.copy(splitPointsMs = points), canUndoEdit = true, error = null)
+        }
+    }
+
+    fun removeSplitPoint(positionMs: Long) {
+        if (_uiState.value.busy) return
+        _uiState.update { state ->
+            val editor = state.trimEditor ?: return@update state
+            if (positionMs !in editor.splitPointsMs) return@update state
+            recordEditUndo(editor)
+            state.copy(trimEditor = editor.copy(splitPointsMs = editor.splitPointsMs - positionMs), canUndoEdit = true, error = null)
+        }
+    }
+
+    fun requestSplitDestination(outputFormat: OutputFormat) {
+        val editor = _uiState.value.trimEditor ?: return
+        if (editor.splitPointsMs.isEmpty()) return
+        requestDestination(PendingDestinationKind.SPLIT, "", editor.sourceName, outputFormat, "")
+    }
+
     fun requestRemuxDestination(
         outputName: String,
         outputFormat: OutputFormat = OutputFormatPolicy.defaultForConversion(_uiState.value.selectedVideos.singleOrNull()?.displayName.orEmpty()),
@@ -375,7 +404,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val inputNames = if (kind == PendingDestinationKind.CUT) listOf(sourceName)
             else _uiState.value.selectedVideos.map(PickedVideo::displayName)
-        if (inputNames.any { it.equals(outputName, ignoreCase = true) }) {
+        if (kind != PendingDestinationKind.SPLIT && inputNames.any { it.equals(outputName, ignoreCase = true) }) {
             showError("入力動画と同じ名前では保存できません")
             return
         }
@@ -420,7 +449,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val app = getApplication<Application>()
         val sourceUris = when (pending.kind) {
             PendingDestinationKind.CONCAT -> state.selectedVideos.map(PickedVideo::uri)
-            PendingDestinationKind.CUT -> listOfNotNull(state.trimEditor?.sourceUri)
+            PendingDestinationKind.CUT, PendingDestinationKind.SPLIT -> listOfNotNull(state.trimEditor?.sourceUri)
             PendingDestinationKind.REMUX -> state.selectedVideos.map(PickedVideo::uri)
         }
         if (sourceUris.any { sameContentUri(it, outputUri) }) {
@@ -460,6 +489,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         cutMode = editor.cutMode,
                     )
                 }
+                PendingDestinationKind.SPLIT -> {
+                    val editor = requireNotNull(state.trimEditor) { "分割編集情報がありません" }
+                    ClipForgeProcessingService.startSplit(
+                        context = app,
+                        source = sourceFor(editor, state),
+                        sessionPath = editor.sessionPath,
+                        localInputPath = editor.localPath,
+                        outputTreeUri = outputUri,
+                        outputName = pending.outputName,
+                        durationMs = editor.durationMs,
+                        points = editor.splitPointsMs,
+                    )
+                }
                 PendingDestinationKind.REMUX -> {
                     val source = requireNotNull(state.selectedVideos.singleOrNull()) { "変換する動画がありません" }
                     ClipForgeProcessingService.startRemux(
@@ -473,7 +515,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         started.fold(
             onSuccess = {
-                if (pending.kind == PendingDestinationKind.CUT) {
+                if (pending.kind == PendingDestinationKind.CUT || pending.kind == PendingDestinationKind.SPLIT) {
                     editorBeforeCutProcessing = state.trimEditor
                     cancelThumbnailLoading()
                 }
@@ -482,7 +524,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         busy = true,
                         progressPercent = null,
                         canCancelProcessing = true,
-                        trimEditor = if (pending.kind == PendingDestinationKind.CUT) null else it.trimEditor,
+                        trimEditor = if (pending.kind == PendingDestinationKind.CUT || pending.kind == PendingDestinationKind.SPLIT) null else it.trimEditor,
                         pendingDestination = null,
                         status = "バックグラウンド処理を開始しました",
                         error = null,
@@ -490,7 +532,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             },
             onFailure = { error ->
-                if (sourceUris.none { sameContentUri(it, outputUri) }) {
+                if (pending.kind != PendingDestinationKind.SPLIT && sourceUris.none { sameContentUri(it, outputUri) }) {
                     runCatching { app.contentResolver.delete(Uri.parse(outputUri), null, null) }
                 }
                 _uiState.update {

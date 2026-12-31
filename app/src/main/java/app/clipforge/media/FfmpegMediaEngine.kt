@@ -231,6 +231,25 @@ internal fun preservedStreamMapArguments(
 }
 
 class FfmpegMediaEngine {
+    /** Single-pass splitting keeps the same packets instead of independently seeking each part. */
+    suspend fun splitLossless(
+        inputArguments: List<String>,
+        outputName: String,
+        points: List<Long>,
+        outputPattern: String,
+        listPath: String,
+        durationMs: Long,
+        onProgressPercent: (Int) -> Unit,
+    ) = withContext(Dispatchers.IO) {
+        runFfmpeg(
+            listOf("-hide_banner", "-n") + splitSegmentArguments(
+                inputArguments, outputName, points, outputPattern, listPath,
+            ),
+            expectedDurationMs = durationMs,
+            onProgressPercent = onProgressPercent,
+        )
+    }
+
 
     /** Copies all streams from one already-open descriptor into the requested output container. */
     suspend fun remuxDescriptor(

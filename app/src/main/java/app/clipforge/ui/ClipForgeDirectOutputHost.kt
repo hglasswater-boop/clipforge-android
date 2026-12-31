@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.clipforge.MainViewModel
+import app.clipforge.PendingDestinationKind
 
 private const val XFILES_PACKAGE = "app.local1st.files"
 private const val XFILES_OUTPUT_ACTION = "app.local1st.files.action.PICK_OUTPUT"
@@ -43,7 +44,7 @@ fun ClipForgeDirectOutputHost(viewModel: MainViewModel) {
         viewModel.startPendingDestination(uri.toString())
     }
 
-    val xFilesIntent = request?.let { pending ->
+    val xFilesIntent = request?.takeUnless { it.kind == PendingDestinationKind.SPLIT }?.let { pending ->
         Intent(XFILES_OUTPUT_ACTION)
             .setPackage(XFILES_PACKAGE)
             .putExtra(XFILES_OUTPUT_NAME, pending.outputName)
@@ -60,7 +61,9 @@ fun ClipForgeDirectOutputHost(viewModel: MainViewModel) {
             text = {
                 Text(
                     pending.outputName + "\n\n" +
-                        if (OutputDestinationTarget.XFILES_SMB in destinations) {
+                        if (pending.kind == PendingDestinationKind.SPLIT) {
+                            "分割した全ファイルを保存するフォルダを選択してください。"
+                        } else if (OutputDestinationTarget.XFILES_SMB in destinations) {
                             "端末ローカル、またはXFilesでSMBの保存先を選択できます。"
                         } else {
                             "端末ローカルの保存先を選択できます。"
@@ -70,22 +73,26 @@ fun ClipForgeDirectOutputHost(viewModel: MainViewModel) {
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
-                            .addCategory(Intent.CATEGORY_OPENABLE)
-                            .setType(pending.mimeType)
-                            .putExtra(Intent.EXTRA_TITLE, pending.outputName)
-                            .addFlags(
-                                Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
-                            )
+                        val intent = if (pending.kind == PendingDestinationKind.SPLIT) {
+                            Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                        } else {
+                            Intent(Intent.ACTION_CREATE_DOCUMENT)
+                                .addCategory(Intent.CATEGORY_OPENABLE)
+                                .setType(pending.mimeType)
+                                .putExtra(Intent.EXTRA_TITLE, pending.outputName)
+                        }
+                        intent.addFlags(
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+                        )
                         runCatching { outputLauncher.launch(intent) }
                             .onFailure { error ->
                                 viewModel.destinationPickerFailed(error.message ?: "端末の保存先を開けませんでした")
                             }
                     },
                 ) {
-                    Text("端末に保存")
+                    Text(if (pending.kind == PendingDestinationKind.SPLIT) "フォルダを選択" else "端末に保存")
                 }
             },
             dismissButton = {
