@@ -21,3 +21,28 @@ Remove only incidental hand claps. Preserve music, singing, speech, stereo, time
 
 ## Release gate
 No app/version changes for an unvalidated prototype. Record actual model results, failures, and measurements in #64 before deciding on production implementation. Real-device checks are required; no claims of complete separation when two sources overlap.
+
+## Host results — first experiment (2027-01-01 JST)
+Both real models loaded and executed locally (network not used for inference). MixIT emits 8 mono sources at 16 kHz; YAMNet input [15600], output [1,521]. The 8.3-second source clips took 4.28–6.29 seconds including separation/classification, excluding load, on the host. Full Python process peak RSS was 984,148–987,728 KiB (about 961–965 MiB); **not** Android/Rust PSS. No Android APK built or size increase measured.
+
+| Fixture | Mixture error SNR | Automatic result | Oracle subset result |
+|---|---:|---:|---:|
+| Synthetic speech + real isolated claps | 9.87 dB | 9.87 dB | 25.90 dB |
+| Synthetic speech + real room claps | 9.27 dB | 9.27 dB | 24.47 dB |
+| Nonmusical tonal/transient test signal + real isolated claps | 9.70 dB | 9.70 dB | 13.14 dB |
+| Clean synthetic speech | exact reference | PCM identical | exact reference |
+| Clean tonal/transient test signal | exact reference | PCM identical | exact reference |
+
+Error SNR = 10 log10(energy(wanted) / energy(output − wanted)); higher is better. Oracle subset chooses among 256 stem subsets using the actual isolated target reference, unavailable in production. It is a diagnostic ceiling for binary whole-stem selection, **not achieved automatic performance**.
+
+The conservative YAMNet gate (clap score ≥0.45 and protected-class margin ≥0.15) selected zero windows in all five fixtures. Even isolated clap1 often scores Hands or Slap, smack higher than Clapping; room clap2 scores Chop/wood or other non-clap classes. Lowering thresholds to 0.05/0.02 on these same examples changed speech_single from 9.87 to 11.28 dB but left the room and tonal examples unchanged. An exploratory 0.01/0 margin gives 13.21 and 9.59 dB for speech_single and speech_room, respectively; this is in-sample threshold tuning, not an accepted setting. No actual music test or realistic snare/other transient negative set yet. FSD-SINet official models are [CC BY-NC-SA 4.0](https://essentia.upf.edu/models.html), unsuitable for permissive distribution without separate license; the binary clap-detection repository's fully connected layer alone has ~33.6M weights and linked weights licensing was not verified.
+
+**Decision: not ready to release.** MixIT shows a useful separation ceiling, but the sound-event identity is a bottleneck. Evaluate a dedicated compact clap classifier or exemplar-conditioned source selection with held-out clap recordings plus speech, actual original/authorized music and real percussion confounders. The next model must demonstrate actual automatic attenuation and preserve the wanted sources; do not expose a no-op or generic transient suppressor as hand-clap removal.
+
+### Reproduce
+- Host Python 3.12, numpy 2.2.6, tensorflow-cpu 2.20.0, FFmpeg with flite. Use an isolated environment. Run `python -m unittest discover -s research/clap_removal -v` (no models required; six passed locally). Model probe runs offline after acquisition.
+- Public MixIT files from `https://storage.googleapis.com/gresearch/sound_separation/yfcc100m_mixit_model_checkpoint/`: `inference.meta` SHA256 02a84d54275b9d8d9533a7ebe51dfcd4dfb0707e0404835187002c3bb31e704d; `model.ckpt-3547330.index` 6e03079c149e68f80ac247551f4f10414a0b2443579d2ca3dd4557147a53bf15; `model.ckpt-3547330.data-00000-of-00001` a22a5b50ebe17839dcdb769159b349a83638edec9818f406ad143a6e98d5898d. Preserve accompanying LICENSE/README. Download verified with GCS size and MD5; hashes recorded here. 
+- YAMNet: `https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite`, SHA256 4d8b4a53282dc83ef04e3e7dbc4fbc98082e34e44ed798e16c3a0cdd4c584faf.
+- CC0 recordings: [Simple Clap by LordMelchior](https://freesound.org/people/LordMelchior/sounds/213919/) public HQ preview SHA256 c9f7928be3ac16fe109a995b4815e3813b2a188d1434cf718f45e70a14cf391d; [handclap by hanszh](https://freesound.org/people/hanszh/sounds/753483/) public HQ preview SHA256 9f4fc0b88ef2b421486299b06b2ed0ff90e9c5663f2bf9f2f2fe3b6b268e4fa9. No recording or weights committed. Convert the two authorized local audio files with FFmpeg: `ffmpeg -i clap.mp3 -ar 16000 -ac 1 -f f32le clap.f32`.
+- Original test speech: `ffmpeg -f lavfi -i "flite=text='This is a test of the audio editing feature. The voice should remain clear when a person claps in the room. Listen carefully to the original speech.':voice=slt" -ar 16000 -ac 1 -f f32le speech.f32`. 
+- Run `python research/clap_removal/prepare_fixtures.py --speech speech.f32 --single clap1.f32 --room clap2.f32 --output fixtures`; verified reproduced arrays exactly. For each fixture run `python research/clap_removal/clap_probe.py --models models --fixture fixtures/speech_single.npz --output results/speech_single`. Results include diagnostic estimates and gate decisions for inspection. Do not upload user material or generated PCM to the repository.
