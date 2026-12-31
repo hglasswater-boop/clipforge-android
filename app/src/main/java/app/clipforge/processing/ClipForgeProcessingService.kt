@@ -69,6 +69,7 @@ class ClipForgeProcessingService : Service() {
         val title = when (request.action) {
             ACTION_PREPARE_CUT -> "カット編集を準備中"
             ACTION_CONCAT -> "動画を結合中"
+            ACTION_REMUX -> "コンテナを変換中"
             ACTION_CUT -> "編集結果を保存中"
             else -> return START_NOT_STICKY
         }
@@ -98,10 +99,12 @@ class ClipForgeProcessingService : Service() {
                     contentResolver = contentResolver,
                     uriStrings = providerUrisFor(request),
                 )
+                if (request.action == ACTION_REMUX) requireDistinctRemuxUris(request)
                 if (redelivered) resetOutputForRedelivery(request, title)
                 when (request.action) {
                     ACTION_PREPARE_CUT -> prepareCut(request, title, pipeline)
                     ACTION_CONCAT -> concat(request, title, pipeline)
+                    ACTION_REMUX -> remux(request, title, pipeline)
                     ACTION_CUT -> cut(request, title, multiCutExporter)
                 }
             } catch (error: Throwable) {
@@ -203,6 +206,21 @@ class ClipForgeProcessingService : Service() {
         finishSuccess("編集結果を保存しました")
     }
 
+    private suspend fun remux(
+        request: Intent,
+        title: String,
+        pipeline: ExternalEditPipeline,
+    ) {
+        val source = sourceFrom(request)
+        val outputUri = requireNotNull(request.getStringExtra(EXTRA_OUTPUT_URI))
+        val outputName = requireNotNull(request.getStringExtra(EXTRA_OUTPUT_NAME))
+        requireDistinctRemuxUris(source.uri, outputUri)
+        pipeline.remuxDirect(source, outputUri, outputName) { message, percent ->
+            updateProgress(title, message, percent)
+        }
+        finishSuccess("コンテナ変換が完了しました")
+    }
+
     private fun sourceFrom(request: Intent): PickedVideo {
         val sourceUri = requireNotNull(request.getStringExtra(EXTRA_INPUT_URI))
         val sourceName = requireNotNull(request.getStringExtra(EXTRA_INPUT_NAME))
@@ -221,6 +239,11 @@ class ClipForgeProcessingService : Service() {
             addAll(request.getStringArrayListExtra(EXTRA_INPUT_URIS).orEmpty())
             request.getStringExtra(EXTRA_OUTPUT_URI)?.let(::add)
         }
+
+        ACTION_REMUX -> listOfNotNull(
+            request.getStringExtra(EXTRA_INPUT_URI),
+            request.getStringExtra(EXTRA_OUTPUT_URI),
+        )
 
         ACTION_CUT -> buildList {
             if (request.getStringExtra(EXTRA_LOCAL_INPUT) == null) {
@@ -254,6 +277,15 @@ class ClipForgeProcessingService : Service() {
                 throw IOException("再開用の保存先を初期化できません", error)
             }
         }
+    }
+
+    private fun requireDistinctRemuxUris(request: Intent) = requireDistinctRemuxUris(
+        requireNotNull(request.getStringExtra(EXTRA_INPUT_URI)),
+        requireNotNull(request.getStringExtra(EXTRA_OUTPUT_URI)),
+    )
+
+    private fun requireDistinctRemuxUris(sourceUri: String, outputUri: String) {
+        require(Uri.parse(sourceUri).normalizeScheme() != Uri.parse(outputUri).normalizeScheme()) { "入力と保存先が同じです" }
     }
 
     private fun isXFilesRemoteOutput(uri: Uri): Boolean =
@@ -477,6 +509,7 @@ class ClipForgeProcessingService : Service() {
         private const val RESULT_NOTIFICATION_ID = 4111
         private const val ACTION_PREPARE_CUT = "app.clipforge.action.PREPARE_CUT"
         private const val ACTION_CONCAT = "app.clipforge.action.CONCAT"
+        private const val ACTION_REMUX = "app.clipforge.action.REMUX"
         private const val ACTION_CUT = "app.clipforge.action.CUT"
         private const val ACTION_CANCEL = "app.clipforge.action.CANCEL"
         private const val EXTRA_INPUT_URI = "inputUri"
@@ -512,6 +545,16 @@ class ClipForgeProcessingService : Service() {
                 .setAction(ACTION_CONCAT)
                 .putStringArrayListExtra(EXTRA_INPUT_URIS, ArrayList(inputs.map { it.uri }))
                 .putStringArrayListExtra(EXTRA_INPUT_NAMES, ArrayList(inputs.map { it.displayName }))
+                .putExtra(EXTRA_OUTPUT_URI, outputUri)
+                .putExtra(EXTRA_OUTPUT_NAME, outputName)
+            context.startForegroundService(intent)
+        }
+
+        fun startRemux(context: Context, source: PickedVideo, outputUri: String, outputName: String) {
+            require(Uri.parse(source.uri).normalizeScheme() != Uri.parse(outputUri).normalizeScheme()) { "入力と保存先が同じです" }
+            val intent = Intent(context, ClipForgeProcessingService::class.java)
+                .setAction(ACTION_REMUX)
+                .putSource(source)
                 .putExtra(EXTRA_OUTPUT_URI, outputUri)
                 .putExtra(EXTRA_OUTPUT_NAME, outputName)
             context.startForegroundService(intent)

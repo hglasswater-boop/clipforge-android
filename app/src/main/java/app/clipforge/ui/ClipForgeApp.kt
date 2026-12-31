@@ -41,6 +41,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -51,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,6 +82,8 @@ import app.clipforge.media.MediaSegment
 import app.clipforge.media.SceneMarker
 import app.clipforge.media.SceneMarkerKind
 import app.clipforge.media.VideoFormat
+import app.clipforge.media.OutputFormat
+import app.clipforge.media.OutputFormatPolicy
 import app.clipforge.workflow.PickedVideo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -170,10 +175,19 @@ private fun HomeScreen(
     xFilesAvailable: Boolean,
     onPickVideos: () -> Unit,
 ) {
-    var outputName by remember(
-        state.selectedVideos.firstOrNull()?.uri,
-        state.suggestedConcatOutputName,
-    ) { mutableStateOf(state.suggestedConcatOutputName) }
+    val inputContext = state.selectedVideos.joinToString("|") { it.uri }
+    val singleInput = state.selectedVideos.singleOrNull()
+    val defaultFormat = singleInput?.let { OutputFormatPolicy.defaultForConversion(it.displayName) }
+        ?: OutputFormat.ORIGINAL
+    val outputFormatKey = "${if (singleInput == null) "concat" else "convert"}:$inputContext"
+    var outputFormatName by rememberSaveable(outputFormatKey) { mutableStateOf(defaultFormat.name) }
+    val outputFormat = runCatching { OutputFormat.valueOf(outputFormatName) }.getOrDefault(defaultFormat)
+    val suggestedName = singleInput?.let {
+        OutputFormatPolicy.name(it.displayName, outputFormat, "_converted")
+    } ?: state.selectedVideos.firstOrNull()?.let {
+        OutputFormatPolicy.name(it.displayName, outputFormat, "_concat")
+    } ?: state.suggestedConcatOutputName
+    var outputName by rememberSaveable(outputFormatKey) { mutableStateOf(suggestedName) }
 
     Scaffold { padding ->
         LazyColumn(
@@ -186,7 +200,7 @@ private fun HomeScreen(
             item {
                 Spacer(Modifier.height(8.dp))
                 Text("ClipForge", style = MaterialTheme.typography.headlineMedium)
-                Text("動画探しはファイラーに任せて、ClipForgeは結合とカットに集中します。")
+                Text("動画のカット・結合・無劣化形式変換")
             }
             if (state.busy) {
                 item { StatusArea(state, viewModel::cancelProcessing) }
@@ -218,9 +232,17 @@ private fun HomeScreen(
                     EditCard(
                         selectedVideos = state.selectedVideos,
                         outputName = outputName,
+                        outputFormat = outputFormat,
                         enabled = !state.busy,
                         onOutputName = { outputName = it },
-                        onConcat = { viewModel.concatSelected(outputName) },
+                        onOutputFormat = { format ->
+                            outputFormatName = format.name
+                            val source = singleInput?.displayName ?: state.selectedVideos.first().displayName
+                            outputName = OutputFormatPolicy.withSelectedExtension(outputName, source, format)
+                                ?: outputName
+                        },
+                        onConvert = { viewModel.convertSelected(outputName, outputFormat) },
+                        onConcat = { viewModel.concatSelected(outputName, outputFormat) },
                         onOpenTrim = viewModel::openTrimEditor,
                         onMoveSelected = viewModel::moveSelected,
                         onRemoveSelected = viewModel::removeSelected,
@@ -247,7 +269,11 @@ private fun TrimEditorScreen(viewModel: MainViewModel, state: MainUiState, edito
             prepare()
         }
     }
-    var outputName by remember(editor.sourceUri) { mutableStateOf("") }
+    var outputFormatName by rememberSaveable("cut:${editor.sourceUri}") { mutableStateOf(OutputFormat.ORIGINAL.name) }
+    val outputFormat = runCatching { OutputFormat.valueOf(outputFormatName) }.getOrDefault(OutputFormat.ORIGINAL)
+    var outputName by rememberSaveable("cut-name:${editor.sourceUri}") {
+        mutableStateOf(OutputFormatPolicy.name(editor.sourceName, outputFormat, "-cut").orEmpty())
+    }
     var previewSelection by remember(editor.sessionPath) { mutableStateOf(false) }
     var playheadMs by remember(editor.sessionPath) { mutableStateOf(0L) }
     var keyframeNavigationBusy by remember(editor.sessionPath) { mutableStateOf(false) }
@@ -335,7 +361,7 @@ private fun TrimEditorScreen(viewModel: MainViewModel, state: MainUiState, edito
                     editingExistingRange = editor.editingCutIndex != null,
                     canSave = editor.cutRanges.isNotEmpty(),
                     onCommitRange = viewModel::addCurrentCutRange,
-                    onSave = { viewModel.applyTrim(outputName) },
+                    onSave = { viewModel.applyTrim(outputName, outputFormat) },
                 )
             }
         },
@@ -522,9 +548,18 @@ private fun TrimEditorScreen(viewModel: MainViewModel, state: MainUiState, edito
                             value = outputName,
                             onValueChange = { outputName = it },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("出力ファイル名 (.mp4 / .mkv / .mov)") },
+                            label = { Text("出力ファイル名") },
                             placeholder = { Text("空欄なら元ファイル名-cut") },
                             enabled = !state.busy,
+                        )
+                        OutputFormatSelector(
+                            selected = outputFormat,
+                            enabled = !state.busy,
+                            onSelected = { format ->
+                                outputFormatName = format.name
+                                outputName = OutputFormatPolicy.withSelectedExtension(outputName, editor.sourceName, format)
+                                    ?: outputName
+                            },
                         )
                     }
                 }
@@ -845,8 +880,11 @@ private fun CutRangeList(
 private fun EditCard(
     selectedVideos: List<PickedVideo>,
     outputName: String,
+    outputFormat: OutputFormat,
     enabled: Boolean,
     onOutputName: (String) -> Unit,
+    onOutputFormat: (OutputFormat) -> Unit,
+    onConvert: () -> Unit,
     onConcat: () -> Unit,
     onOpenTrim: () -> Unit,
     onMoveSelected: (String, Int) -> Unit,
@@ -869,6 +907,15 @@ private fun EditCard(
                     Button(onClick = onOpenTrim, enabled = enabled) {
                         Text("カット編集を開く")
                     }
+                    OutputFormatSelector(outputFormat, enabled, onOutputFormat)
+                    OutlinedTextField(
+                        value = outputName,
+                        onValueChange = onOutputName,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("変換後のファイル名") },
+                        enabled = enabled,
+                    )
+                    Button(onClick = onConvert, enabled = enabled) { Text("無劣化で形式変換") }
                 }
                 selectedVideos.size >= 2 -> {
                     Text("結合キュー", style = MaterialTheme.typography.titleSmall)
@@ -888,13 +935,40 @@ private fun EditCard(
                         value = outputName,
                         onValueChange = onOutputName,
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("出力ファイル名 (.mp4 / .mkv / .mov)") },
-                        supportingText = { Text("先頭ファイル名 + _concat") },
+                        label = { Text("出力ファイル名") },
+                        supportingText = { Text("空欄なら先頭ファイル名 + _concat") },
                         enabled = enabled,
                     )
+                    OutputFormatSelector(outputFormat, enabled, onOutputFormat)
                     Button(onClick = onConcat, enabled = enabled) {
                         Text("この順番で無劣化結合")
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OutputFormatSelector(
+    selected: OutputFormat,
+    enabled: Boolean,
+    onSelected: (OutputFormat) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("出力形式", style = MaterialTheme.typography.labelLarge)
+        Box {
+            OutlinedButton(onClick = { expanded = true }, enabled = enabled) { Text(selected.label) }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                OutputFormat.entries.forEach { format ->
+                    DropdownMenuItem(
+                        text = { Text(format.label) },
+                        onClick = {
+                            expanded = false
+                            onSelected(format)
+                        },
+                    )
                 }
             }
         }

@@ -11,6 +11,8 @@ import app.clipforge.media.MediaSegment
 import app.clipforge.media.SceneMarker
 import app.clipforge.media.SceneMarkerKind
 import app.clipforge.media.VideoFormat
+import app.clipforge.media.OutputFormat
+import app.clipforge.media.OutputFormatPolicy
 import app.clipforge.media.normalizeCutRanges
 import app.clipforge.media.rangeAfterSettingEnd
 import app.clipforge.media.rangeAfterSettingStart
@@ -36,12 +38,6 @@ internal fun suggestedConcatName(firstFileName: String): String {
     val extension = VideoFormat.extensionOrNull(firstFileName) ?: "mkv"
     val base = firstFileName.substringBeforeLast('.', firstFileName).ifBlank { "video" }
     return "${base}_concat.$extension"
-}
-
-private fun suggestedCutName(fileName: String): String {
-    val extension = VideoFormat.extensionOrNull(fileName) ?: "mkv"
-    val base = fileName.substringBeforeLast('.', fileName).ifBlank { "video" }
-    return "$base-cut.$extension"
 }
 
 data class TrimEditorState(
@@ -70,7 +66,7 @@ data class PendingOutput(
     val mimeType: String,
 )
 
-enum class PendingDestinationKind { CONCAT, CUT }
+enum class PendingDestinationKind { CONCAT, CUT, REMUX }
 
 data class PendingDestinationRequest(
     val token: Long,
@@ -334,37 +330,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun requestConcatDestination(outputName: String) {
+    fun requestConcatDestination(outputName: String, outputFormat: OutputFormat = OutputFormat.ORIGINAL) {
         val selected = _uiState.value.selectedVideos
         if (selected.size < 2) {
             showError("結合するMP4 / MKV / MOVを2本以上選択してください")
             return
         }
-        val name = validatedOutputName(outputName, suggestedConcatName(selected.first().displayName)) ?: return
-        requestDestination(PendingDestinationKind.CONCAT, name)
+        requestDestination(PendingDestinationKind.CONCAT, outputName, selected.first().displayName, outputFormat, "_concat")
     }
 
-    fun requestCutDestination(outputName: String) {
+    fun requestCutDestination(outputName: String, outputFormat: OutputFormat = OutputFormat.ORIGINAL) {
         val editor = _uiState.value.trimEditor ?: return
         if (editor.cutRanges.isEmpty()) {
             showError("削除する範囲を1箇所以上追加してください")
             return
         }
-        val name = validatedOutputName(outputName, suggestedCutName(editor.sourceName)) ?: return
-        requestDestination(PendingDestinationKind.CUT, name)
+        requestDestination(PendingDestinationKind.CUT, outputName, editor.sourceName, outputFormat, "-cut")
     }
 
-    private fun requestDestination(kind: PendingDestinationKind, outputName: String) {
+    fun requestRemuxDestination(
+        outputName: String,
+        outputFormat: OutputFormat = OutputFormatPolicy.defaultForConversion(_uiState.value.selectedVideos.singleOrNull()?.displayName.orEmpty()),
+    ) {
+        val selected = _uiState.value.selectedVideos
+        if (selected.size != 1) {
+            showError("形式変換する動画を1本選択してください")
+            return
+        }
+        requestDestination(PendingDestinationKind.REMUX, outputName, selected.single().displayName, outputFormat, "_converted")
+    }
+
+    private fun requestDestination(
+        kind: PendingDestinationKind,
+        requestedName: String,
+        sourceName: String,
+        format: OutputFormat,
+        suffix: String,
+    ) {
         if (_uiState.value.busy) return
+        val outputName = OutputFormatPolicy.resolveName(requestedName, sourceName, format, suffix)
+        if (outputName == null) {
+            showError("出力ファイル名または形式が不正です")
+            return
+        }
+        val inputNames = if (kind == PendingDestinationKind.CUT) listOf(sourceName)
+            else _uiState.value.selectedVideos.map(PickedVideo::displayName)
+        if (inputNames.any { it.equals(outputName, ignoreCase = true) }) {
+            showError("入力動画と同じ名前では保存できません")
+            return
+        }
         _uiState.update {
             it.copy(
                 pendingDestination = PendingDestinationRequest(
                     token = System.nanoTime(),
                     kind = kind,
                     outputName = outputName,
-                    mimeType = mimeFor(outputName),
+                    mimeType = VideoFormat.mimeType(outputName),
                 ),
-                status = "XFilesでSMB保存先を選択してください",
+                status = "保存先を選択してください",
                 error = null,
             )
         }
@@ -395,6 +418,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         val pending = state.pendingDestination ?: return
         val app = getApplication<Application>()
+        val sourceUris = when (pending.kind) {
+            PendingDestinationKind.CONCAT -> state.selectedVideos.map(PickedVideo::uri)
+            PendingDestinationKind.CUT -> listOfNotNull(state.trimEditor?.sourceUri)
+            PendingDestinationKind.REMUX -> state.selectedVideos.map(PickedVideo::uri)
+        }
+        if (sourceUris.any { sameContentUri(it, outputUri) }) {
+            _uiState.update {
+                it.copy(
+                    pendingDestination = null,
+                    status = "入力動画と同じ保存先は選べません",
+                    error = "元動画を上書きできません",
+                )
+            }
+            return
+        }
         val started = runCatching {
             when (pending.kind) {
                 PendingDestinationKind.CONCAT -> {
@@ -422,6 +460,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         cutMode = editor.cutMode,
                     )
                 }
+                PendingDestinationKind.REMUX -> {
+                    val source = requireNotNull(state.selectedVideos.singleOrNull()) { "変換する動画がありません" }
+                    ClipForgeProcessingService.startRemux(
+                        context = app,
+                        source = source,
+                        outputUri = outputUri,
+                        outputName = pending.outputName,
+                    )
+                }
             }
         }
         started.fold(
@@ -443,7 +490,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             },
             onFailure = { error ->
-                runCatching { app.contentResolver.delete(Uri.parse(outputUri), null, null) }
+                if (sourceUris.none { sameContentUri(it, outputUri) }) {
+                    runCatching { app.contentResolver.delete(Uri.parse(outputUri), null, null) }
+                }
                 _uiState.update {
                     it.copy(
                         pendingDestination = null,
@@ -455,8 +504,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun concatSelected(outputName: String) {
-        requestConcatDestination(outputName)
+    fun convertSelected(outputName: String, outputFormat: OutputFormat = OutputFormatPolicy.defaultForConversion(_uiState.value.selectedVideos.singleOrNull()?.displayName.orEmpty())) {
+        requestRemuxDestination(outputName, outputFormat)
+    }
+
+    private fun sameContentUri(first: String, second: String): Boolean =
+        Uri.parse(first).normalizeScheme() == Uri.parse(second).normalizeScheme()
+
+    fun concatSelected(outputName: String, outputFormat: OutputFormat = OutputFormat.ORIGINAL) {
+        requestConcatDestination(outputName, outputFormat)
     }
 
     fun cancelProcessing() {
@@ -1017,8 +1073,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun applyTrim(outputName: String) {
-        requestCutDestination(outputName)
+    fun applyTrim(outputName: String, outputFormat: OutputFormat = OutputFormat.ORIGINAL) {
+        requestCutDestination(outputName, outputFormat)
     }
 
     fun cancelTrimEditor() {
@@ -1147,29 +1203,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!VideoFormat.isSupportedFileName(name)) return null
         return PickedVideo(uri = uriString, displayName = name, sizeBytes = sizeBytes)
     }
-
-    private fun validatedOutputName(requestedName: String, fallbackName: String): String? {
-        val name = requestedName.trim().ifBlank { fallbackName }
-        val invalidCharacters = charArrayOf('/', '\\', ':', '*', '?', '"', '<', '>', '|')
-        if (
-            name == "." ||
-            name == ".." ||
-            name.endsWith('.') ||
-            name.endsWith(' ') ||
-            name.any { it.code < 32 || it in invalidCharacters }
-        ) {
-            showError("出力ファイル名に使用できない文字が含まれています")
-            return null
-        }
-
-        if (!VideoFormat.isSupportedFileName(name)) {
-            showError("出力形式は .mp4 / .mkv / .mov を指定してください")
-            return null
-        }
-        return name
-    }
-
-    private fun mimeFor(name: String): String = VideoFormat.mimeType(name)
 
     private fun showError(message: String) {
         _uiState.update { it.copy(error = message) }

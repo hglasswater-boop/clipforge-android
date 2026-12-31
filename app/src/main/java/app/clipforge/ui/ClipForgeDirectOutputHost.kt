@@ -59,11 +59,12 @@ fun ClipForgeDirectOutputHost(viewModel: MainViewModel) {
             title = { Text("保存先を選択") },
             text = {
                 Text(
-                    if (OutputDestinationTarget.XFILES_SMB in destinations) {
-                        "端末ローカル、またはXFilesでSMBの保存先を選択できます。"
-                    } else {
-                        "端末ローカルの保存先を選択できます。"
-                    },
+                    pending.outputName + "\n\n" +
+                        if (OutputDestinationTarget.XFILES_SMB in destinations) {
+                            "端末ローカル、またはXFilesでSMBの保存先を選択できます。"
+                        } else {
+                            "端末ローカルの保存先を選択できます。"
+                        },
                 )
             },
             confirmButton = {
