@@ -5,6 +5,9 @@ ClipForge follows the XFiles update model.
 - The app checks the GitHub `debug-latest` Release at startup, at most once every 24 hours.
 - The update button can run a manual check at any time.
 - A newer APK is downloaded into app cache, checked for package name and versionCode, then installed with Android `PackageInstaller`.
+- During the APK download, the dialog shows a progress bar, integer percentage and downloaded / total size using the HTTP response length. If the total is unavailable, it shows an indeterminate bar and downloaded size (no invented percentage).
+- Download progress uses bytes actually written to the cache; the dialog blocks repeated update taps until download, validation and installer preparation finish. A failed download can be retried from zero.
+- APK verification and installer preparation are separate from download progress.
 - Android's unknown-app-source permission is requested only when installation is needed.
 - After a successful update, ClipForge is launched again.
 
