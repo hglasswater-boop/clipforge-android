@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.clipforge.media.CutMode
+import app.clipforge.media.DeepFilterNetStrength
 import app.clipforge.media.FfmpegMediaEngine
 import app.clipforge.media.MediaSegment
 import app.clipforge.media.SceneMarker
@@ -21,11 +22,15 @@ import app.clipforge.media.remainingSegments
 import app.clipforge.processing.ClipForgeProcessingService
 import app.clipforge.processing.ProcessingState
 import app.clipforge.processing.ProcessingStateStore
+import app.clipforge.workflow.AudioEnhancementPreview
 import app.clipforge.workflow.CutSessionNavigator
 import app.clipforge.workflow.ExternalEditPipeline
 import app.clipforge.workflow.PickedVideo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -33,6 +38,8 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal fun suggestedConcatName(firstFileName: String): String {
@@ -68,14 +75,27 @@ data class PendingOutput(
     val mimeType: String,
 )
 
-enum class PendingDestinationKind { CONCAT, CUT, REMUX, SPLIT }
+enum class PendingDestinationKind { CONCAT, CUT, REMUX, SPLIT, AUDIO_ENHANCEMENT }
+
+data class AudioEnhancementSettings(
+    val strength: DeepFilterNetStrength,
+    val clarifyVoice: Boolean,
+    val normalizeVolume: Boolean,
+)
 
 data class PendingDestinationRequest(
     val token: Long,
     val kind: PendingDestinationKind,
     val outputName: String,
     val mimeType: String,
+    val audioSettings: AudioEnhancementSettings? = null,
 )
+
+sealed interface AudioPreviewState {
+    data object Preparing : AudioPreviewState
+    data class Ready(val files: AudioEnhancementPreview) : AudioPreviewState
+    data class Failed(val message: String) : AudioPreviewState
+}
 
 data class MainUiState(
     val busy: Boolean = false,
@@ -91,6 +111,7 @@ data class MainUiState(
     val pendingDestination: PendingDestinationRequest? = null,
     val status: String = "動画を選択してください",
     val error: String? = null,
+    val audioPreview: AudioPreviewState? = null,
 ) {
     val suggestedConcatOutputName: String
         get() = selectedVideos.firstOrNull()?.let { suggestedConcatName(it.displayName) }.orEmpty()
@@ -107,6 +128,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState = _uiState.asStateFlow()
     private var thumbnailJob: Job? = null
+    private var audioPreviewJob: Job? = null
+    private val audioPreviewMutex = Mutex()
     private var thumbnailJobSessionPath: String? = null
     private var editorBeforeCutProcessing: TrimEditorState? = null
     private val editUndoStack = ArrayDeque<TrimEditorState>()
@@ -254,6 +277,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.busy) return
         val unique = uriStrings.filter { it.isNotBlank() }.distinct()
         if (unique.isEmpty()) return
+        dismissAudioPreview()
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -321,6 +345,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeSelected(uri: String) {
         if (_uiState.value.busy) return
+        dismissAudioPreview()
         _uiState.update { state ->
             val next = state.selectedVideos.filterNot { it.uri == uri }
             state.copy(
@@ -389,12 +414,72 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         requestDestination(PendingDestinationKind.REMUX, outputName, selected.single().displayName, outputFormat, "_converted")
     }
 
+    fun requestAudioEnhancementDestination(settings: AudioEnhancementSettings) {
+        val source = _uiState.value.selectedVideos.singleOrNull() ?: return
+        dismissAudioPreview()
+        requestDestination(
+            kind = PendingDestinationKind.AUDIO_ENHANCEMENT,
+            requestedName = "",
+            sourceName = source.displayName,
+            format = OutputFormat.ORIGINAL,
+            suffix = "_enhanced",
+            audioSettings = settings,
+        )
+    }
+
+    fun requestAudioPreview(settings: AudioEnhancementSettings) {
+        val state = _uiState.value
+        val source = state.selectedVideos.singleOrNull() ?: return
+        if (state.busy || state.pendingDestination != null || state.audioPreview != null) return
+
+        _uiState.update { it.copy(audioPreview = AudioPreviewState.Preparing) }
+        audioPreviewJob = viewModelScope.launch {
+            try {
+                audioPreviewMutex.withLock {
+                    val files = pipeline.enhanceAudioPreview(
+                        source = source,
+                        strength = settings.strength,
+                        clarifyVoice = settings.clarifyVoice,
+                        normalizeVolume = settings.normalizeVolume,
+                    )
+                    try {
+                        currentCoroutineContext().ensureActive()
+                        _uiState.update { it.copy(audioPreview = AudioPreviewState.Ready(files)) }
+                    } catch (cancelled: CancellationException) {
+                        files.delete()
+                        throw cancelled
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
+                val message = error.message ?: "試聴用の音声を作成できませんでした"
+                _uiState.update { it.copy(audioPreview = AudioPreviewState.Failed(message)) }
+            }
+        }
+    }
+
+    fun dismissAudioPreview() {
+        val preview = _uiState.value.audioPreview ?: return
+        audioPreviewJob?.cancel()
+        audioPreviewJob = null
+        _uiState.update { it.copy(audioPreview = null) }
+        if (preview is AudioPreviewState.Ready) preview.files.delete()
+    }
+
+    override fun onCleared() {
+        dismissAudioPreview()
+        super.onCleared()
+    }
+
     private fun requestDestination(
         kind: PendingDestinationKind,
         requestedName: String,
         sourceName: String,
         format: OutputFormat,
         suffix: String,
+        audioSettings: AudioEnhancementSettings? = null,
     ) {
         if (_uiState.value.busy) return
         val outputName = OutputFormatPolicy.resolveName(requestedName, sourceName, format, suffix)
@@ -415,6 +500,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     kind = kind,
                     outputName = outputName,
                     mimeType = VideoFormat.mimeType(outputName),
+                    audioSettings = audioSettings,
                 ),
                 status = "保存先を選択してください",
                 error = null,
@@ -448,9 +534,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val pending = state.pendingDestination ?: return
         val app = getApplication<Application>()
         val sourceUris = when (pending.kind) {
-            PendingDestinationKind.CONCAT -> state.selectedVideos.map(PickedVideo::uri)
+            PendingDestinationKind.CONCAT, PendingDestinationKind.REMUX, PendingDestinationKind.AUDIO_ENHANCEMENT ->
+                state.selectedVideos.map(PickedVideo::uri)
             PendingDestinationKind.CUT, PendingDestinationKind.SPLIT -> listOfNotNull(state.trimEditor?.sourceUri)
-            PendingDestinationKind.REMUX -> state.selectedVideos.map(PickedVideo::uri)
         }
         if (sourceUris.any { sameContentUri(it, outputUri) }) {
             _uiState.update {
@@ -509,6 +595,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         source = source,
                         outputUri = outputUri,
                         outputName = pending.outputName,
+                    )
+                }
+                PendingDestinationKind.AUDIO_ENHANCEMENT -> {
+                    val source = requireNotNull(state.selectedVideos.singleOrNull()) { "音声補正する動画がありません" }
+                    ClipForgeProcessingService.startAudioEnhancement(
+                        context = app,
+                        source = source,
+                        outputUri = outputUri,
+                        outputName = pending.outputName,
+                        settings = checkNotNull(pending.audioSettings),
                     )
                 }
             }

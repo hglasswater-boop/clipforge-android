@@ -21,11 +21,18 @@ jobs:
           java-version: '17'
       - uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools
+          packages: platform-tools ndk;28.2.13676358
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
+      - name: Build DeepFilterNet3 Android libraries
+        run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash native/deepfilternet/package-android.sh
       - run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - name: Report native and APK size
+        run: |
+          du -h app/build/generated/deepfilternet/jni/*/libclipforge_df.so
+          stat -c '%s bytes %n' app/build/outputs/apk/debug/app-debug.apk
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep libclipforge_df
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 7

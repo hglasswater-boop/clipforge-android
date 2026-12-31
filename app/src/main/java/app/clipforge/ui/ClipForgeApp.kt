@@ -209,7 +209,7 @@ private fun HomeScreen(
             item {
                 Spacer(Modifier.height(8.dp))
                 Text("ClipForge", style = MaterialTheme.typography.headlineMedium)
-                Text("動画のカット・結合・無劣化形式変換")
+                Text("動画のカット・結合・無劣化形式変換・音声補正")
             }
             if (state.busy) {
                 item { StatusArea(state, viewModel::cancelProcessing) }
@@ -258,10 +258,23 @@ private fun HomeScreen(
                     )
                 }
             }
+            if (singleInput != null) {
+                item(key = "audio-enhancement:${singleInput.uri}") {
+                    AudioEnhancementCard(
+                        enabled = !state.busy,
+                        onPreview = viewModel::requestAudioPreview,
+                        onSettingsChanged = viewModel::dismissAudioPreview,
+                        onSave = viewModel::requestAudioEnhancementDestination,
+                    )
+                }
+            }
             if (!state.busy) {
                 item { StatusArea(state, viewModel::cancelProcessing) }
             }
         }
+    }
+    state.audioPreview?.let { preview ->
+        AudioEnhancementPreviewDialog(preview = preview, onDismiss = viewModel::dismissAudioPreview)
     }
 }
 
