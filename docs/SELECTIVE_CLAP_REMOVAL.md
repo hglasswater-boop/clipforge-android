@@ -34,9 +34,9 @@ For the controlled mixtures, first create `pcm.npz` with `clap_probe.py` below. 
 
 ## Host results — exploratory test with user recordings
 
-The edited recording was identified by the user as having the clap portions cut. It serves as a protected control. Reference negatives were overlapping 0.975 s windows from its first 8 s. Test negatives were ten nonoverlapping excerpts from the remainder (73.61 s total). The positive template was the CC0 Simple Clap below; for nine separate controlled music mixtures, the other CC0 recording was centered with its largest absolute sample one-quarter into a 0.975 s window and added at 1.25, 3.50, and 6.10 s in each 8 s excerpt. The added clap peaked at 0.45; wanted PCM used a gain of 0.70 and both signals were jointly scaled where needed to keep the mix peak at or below 0.99. Candidates used 0.75 score and 0.50 margin; YAMNet used the original gate. The control and references come from the same music session, and the same added clap recording was used in all nine mixtures, so this is an exploratory test.
+The edited recording was initially treated as a protected control. The user confirmed that the excerpt contains claps. The previous negative-control interpretation is withdrawn. The event times are unlabeled. The earlier run incorrectly used overlapping 0.975 s windows from its first 8 s as negative references. Unlabeled test inputs were ten nonoverlapping excerpts from the remainder (73.61 s total). The positive template was the CC0 Simple Clap below; for nine separate controlled music mixtures, the other CC0 recording was centered with its largest absolute sample one-quarter into a 0.975 s window and added at 1.25, 3.50, and 6.10 s in each 8 s excerpt. The added clap peaked at 0.45; wanted PCM used a gain of 0.70 and both signals were jointly scaled where needed to keep the mix peak at or below 0.99. Candidates used 0.75 score and 0.50 margin; YAMNet used the original gate. The excerpt and references come from the same music session, and the same added clap recording was used in all nine mixtures, so this is an exploratory test.
 
-| Gate | Control excerpts with changed PCM | Changed samples, equivalent duration | Added-clap mixtures with higher error SNR | Error SNR change, mean / worst |
+| Gate | Unlabeled excerpts with changed PCM | Changed samples, equivalent duration | Added-clap mixtures with higher error SNR | Error SNR change, mean / worst |
 |---|---:|---:|---:|---:|
 | MixIT + YAMNet | 0 / 10 | 0.00 s | 0 / 9 | 0.00 / 0.00 dB |
 | MixIT + linear gate | 6 / 10 | 14.03 s | 0 / 9 | −0.18 / −1.57 dB |
@@ -46,7 +46,30 @@ The whole-stem oracle gained +3.74 to +9.27 dB on the nine controlled music mixt
 
 On a Windows CPU host with TensorFlow CPU 2.20.0 and Python 3.11, MixIT plus all three gates took 56.13 s for 145.61 s of input (0.39× input duration, excluding model load). A sampled peak process working set was about 576 MiB. RTX GPUs were unavailable on the executing host. The checked MixIT graph and training checkpoint are about 106.3 MiB together; the YAMNet file is about 3.94 MiB. The MixIT checkpoint's Apache-2.0 license was checked. YAMNet packaging notices and redistribution terms still require review before shipping. These measurements cover host assets and execution. Android/Rust compatibility, PSS, processing time, APK growth, stereo listening, video stream copy and metadata are unverified.
 
-**Release gate failed.** The two new gates modify protected audio and provide no improvement on the controlled music mixtures. YAMNet leaves those mixtures unchanged. Retain the draft and collect event annotations and independent clap/percussion examples before choosing a production classifier or a query-conditioned separator.
+**Release gate failed.** The two new gates modify unlabeled audio and provide no improvement on the controlled music mixtures. YAMNet leaves those mixtures unchanged. Retain the draft and collect event annotations and independent clap/percussion examples before choosing a production classifier or a query-conditioned separator.
+
+## Stereo local mask experiment
+
+Separate event identification from suppression. Estimate background power from both sides of a proposed peak and attenuate excess power with shared stereo gains. Compare three strengths on known mixtures. Count responses on speech and percussion controls. Compare raw transient proposals with a low/high frequency power ratio filter to reject bass-heavy drum hits and high-frequency speech bursts. Automatic proposals are for audition only. Keep private timestamps local.
+
+### Stereo results and reproduction
+
+Extract a short excerpt via `ffmpeg -i LOCAL_VIDEO -map 0:a:0 -vn -ar 48000 -ac 2 -f f32le stereo.f32`. Run `python research/clap_removal/local_mask.py stereo.f32 NEW_LOCAL_DIRECTORY`. Peak indices are stereo frame numbers. The three outputs use 35%, 60% and 85% subtraction of estimated excess with a shared gain over both channels. This offline Python probe holds the entire excerpt in memory.
+
+The detector compares 5 ms first-difference energy against its local median (32×), then screens 20 ms attacks by the ratio of power below 500 Hz to power at and above 1.5 kHz (0.01–0.63). These limits were selected after inspecting the private excerpt and a synthetic speech example. All ten raw proposals on the clap-containing excerpt survived. Approximately 1.35% of stereo frames changed. Event precision and recall remain unknown.
+
+Measured change in error SNR (dB) relative to the base track, using automatically screened peaks:
+
+| Base | Injected recording | Weak | Medium | Strong |
+|---|---|---:|---:|---:|
+| Synthetic speech | Simple Clap | +0.68 | +1.04 | +1.24 |
+| Synthetic speech | Room claps | 0.00 | 0.00 | 0.00 |
+| Private stereo excerpt | Simple Clap | +2.29 | +3.54 | +3.81 |
+| Private stereo excerpt | Room claps | +0.40 | +0.48 | +0.37 |
+
+For these diagnostic mixtures use 8 seconds of 48 kHz SLT speech (same text below, duplicated channels) or 8 seconds of private stereo at gain 0.70. Linearly interpolate the two 16 kHz CC0 recordings to 48 kHz, normalize each to peak 0.45 and inject equally into both channels. Place Simple Clap at 1, 3 and 6 seconds, or use the first 8 seconds of room claps. The private base already contains claps. This metric rewards preserving everything in that base, including native claps, and measures only the added signal test. It cannot quantify native clap suppression.
+
+**Rejected for automatic use.** On three further synthetic speech clips (kal, awb, rms) 7 of 27 raw proposals survived. In a seeded synthetic percussion check, 16 decaying noise bursts with a 180 Hz body at amplitude 0.22 were all rejected, but reducing the body to 0.10 passed all 16. No real snare or isolated singing control has passed verification. The model-free mask can support local audition of manually reviewed events. A production detector remains unresolved.
 
 ## Host results — first experiment (2027-01-01 JST)
 Both real models loaded and executed locally (network not used for inference). MixIT emits 8 mono sources at 16 kHz; YAMNet input [15600], output [1,521]. The 8.3-second source clips took 4.28–6.29 seconds including separation/classification, excluding load, on the host. Full Python process peak RSS was 984,148–987,728 KiB (about 961–965 MiB); **not** Android/Rust PSS. No Android APK built or size increase measured.
@@ -67,8 +90,8 @@ The conservative YAMNet gate (clap score ≥0.45 and protected-class margin ≥0
 
 ### Reproduce
 - Host Python 3.12, numpy 2.2.6, tensorflow-cpu 2.20.0, FFmpeg with flite. Use an isolated environment. Run `python -m unittest discover -s research/clap_removal -v` (no models required; six passed locally). Model probe runs offline after acquisition.
-- Public MixIT files from `https://storage.googleapis.com/gresearch/sound_separation/yfcc100m_mixit_model_checkpoint/`: `inference.meta` SHA256 02a84d54275b9d8d9533a7ebe51dfcd4dfb0707e0404835187002c3bb31e704d; `model.ckpt-3547330.index` 6e03079c149e68f80ac247551f4f10414a0b2443579d2ca3dd4557147a53bf15; `model.ckpt-3547330.data-00000-of-00001` a22a5b50ebe17839dcdb769159b349a83638edec9818f406ad143a6e98d5898d. Preserve accompanying LICENSE/README. Download verified with GCS size and MD5; hashes recorded here. 
+- Public MixIT files from `https://storage.googleapis.com/gresearch/sound_separation/yfcc100m_mixit_model_checkpoint/`: `inference.meta` SHA256 02a84d54275b9d8d9533a7ebe51dfcd4dfb0707e0404835187002c3bb31e704d; `model.ckpt-3547330.index` 6e03079c149e68f80ac247551f4f10414a0b2443579d2ca3dd4557147a53bf15; `model.ckpt-3547330.data-00000-of-00001` a22a5b50ebe17839dcdb769159b349a83638edec9818f406ad143a6e98d5898d. Preserve accompanying LICENSE/README. Download verified with GCS size and MD5; hashes recorded here.
 - YAMNet: `https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite`, SHA256 4d8b4a53282dc83ef04e3e7dbc4fbc98082e34e44ed798e16c3a0cdd4c584faf.
 - CC0 recordings: [Simple Clap by LordMelchior](https://freesound.org/people/LordMelchior/sounds/213919/) public HQ preview SHA256 c9f7928be3ac16fe109a995b4815e3813b2a188d1434cf718f45e70a14cf391d; [handclap by hanszh](https://freesound.org/people/hanszh/sounds/753483/) public HQ preview SHA256 9f4fc0b88ef2b421486299b06b2ed0ff90e9c5663f2bf9f2f2fe3b6b268e4fa9. No recording or weights committed. Convert the two authorized local audio files with FFmpeg: `ffmpeg -i clap.mp3 -ar 16000 -ac 1 -f f32le clap.f32`.
-- Original test speech: `ffmpeg -f lavfi -i "flite=text='This is a test of the audio editing feature. The voice should remain clear when a person claps in the room. Listen carefully to the original speech.':voice=slt" -ar 16000 -ac 1 -f f32le speech.f32`. 
+- Original test speech: `ffmpeg -f lavfi -i "flite=text='This is a test of the audio editing feature. The voice should remain clear when a person claps in the room. Listen carefully to the original speech.':voice=slt" -ar 16000 -ac 1 -f f32le speech.f32`.
 - Run `python research/clap_removal/prepare_fixtures.py --speech speech.f32 --single clap1.f32 --room clap2.f32 --output fixtures`; verified reproduced arrays exactly. For each fixture run `python research/clap_removal/clap_probe.py --models models --fixture fixtures/speech_single.npz --output results/speech_single`. Results include diagnostic estimates and gate decisions for inspection. Do not upload user material or generated PCM to the repository.
