@@ -71,27 +71,35 @@ def main():
     parser.add_argument('--protected', type=Path, nargs='+', required=True)
     parser.add_argument('--threshold', type=float, required=True)
     parser.add_argument('--margin', type=float, required=True)
+    parser.add_argument('--output', type=Path, help='local directory for candidate mono float32 and decisions')
     args = parser.parse_args()
     if not 0.5 < args.threshold <= 1 or not 0 < args.margin <= 1:
         parser.error('Expected threshold in (0.5, 1] and margin in (0, 1]')
     claps = [np.fromfile(path, dtype='<f4') for path in args.clap]
     protected = [np.fromfile(path, dtype='<f4') for path in args.protected]
     with np.load(args.cache, allow_pickle=False) as cache:
-        wanted, mixture, stems, yamnet = (cache[key] for key in
-                                         ('wanted', 'mixture', 'separated', 'output'))
+        wanted = cache.get('wanted')
+        mixture, stems, yamnet = (cache[key] for key in ('mixture', 'separated', 'output'))
 
     def metrics(output):
-        snr = error_snr_db(wanted, output)
-        return {'error_snr_db': snr if np.isfinite(snr) else 'infinite',
-                'changed_samples': int(np.count_nonzero(output != mixture))}
+        result = {'changed_samples': int(np.count_nonzero(output != mixture))}
+        if wanted is not None:
+            snr = error_snr_db(wanted, output)
+            result['error_snr_db'] = snr if np.isfinite(snr) else 'infinite'
+        return result
 
     report = {'mixture': metrics(mixture), 'yamnet': metrics(yamnet),
               'threshold': args.threshold, 'margin': args.margin}
     for method in ('linear', 'reference'):
         classifier = CandidateGate(claps, protected, method)
         gates, decisions = gates_for_stems(stems, classifier, args.threshold, args.margin)
-        report[method] = metrics(subtract_estimates(mixture, stems, gates))
+        output = subtract_estimates(mixture, stems, gates)
+        report[method] = metrics(output)
         report[method]['accepted_windows'] = sum(row['accepted'] for row in decisions)
+        if args.output:
+            args.output.mkdir(parents=True, exist_ok=True)
+            output.astype('<f4').tofile(args.output / f'{method}.f32')
+            (args.output / f'{method}.json').write_text(json.dumps(decisions, indent=2) + '\n')
     print(json.dumps(report, indent=2, allow_nan=False))
 
 

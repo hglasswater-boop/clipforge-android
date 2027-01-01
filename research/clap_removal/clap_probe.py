@@ -102,21 +102,29 @@ def gates_for_stems(stems, classifier, threshold=0.45, margin=0.15):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--models", type=Path, required=True)
-    parser.add_argument("--fixture", type=Path, required=True,
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--fixture", type=Path,
                         help="npz keys wanted, clap; mono 16kHz normalized, equal-length <= 10s")
+    inputs.add_argument("--pcm", type=Path,
+                        help="unlabeled mono 16 kHz little-endian float32 of up to 10s")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     import tensorflow as tf
 
-    with np.load(args.fixture, allow_pickle=False) as fixture:
-        wanted = np.asarray(fixture["wanted"], dtype=np.float32)
-        clap = np.asarray(fixture["clap"], dtype=np.float32)
-    if (wanted.ndim != 1 or wanted.shape != clap.shape or not 0 < wanted.size <= 10 * RATE
-            or not np.isfinite(wanted).all() or not np.isfinite(clap).all()):
-        raise ValueError("Expected finite mono 16kHz fixture of up to 10 seconds")
-    mix = wanted + clap
-    if np.abs(mix).max() > 1:
-        raise ValueError("Fixture clips")
+    references = {}
+    if args.fixture:
+        with np.load(args.fixture, allow_pickle=False) as fixture:
+            wanted = np.asarray(fixture["wanted"], dtype=np.float32)
+            clap = np.asarray(fixture["clap"], dtype=np.float32)
+        if wanted.shape != clap.shape or not all(np.isfinite(x).all() for x in (wanted, clap)):
+            raise ValueError("Expected matching finite reference stems")
+        references = {"wanted": wanted, "clap": clap}
+        mix = wanted + clap
+    else:
+        mix = np.fromfile(args.pcm, dtype="<f4")
+    if (mix.ndim != 1 or not 0 < mix.size <= 10 * RATE
+            or not np.isfinite(mix).all() or np.abs(mix).max() > 1):
+        raise ValueError("Expected normalized finite mono 16 kHz audio of up to 10 seconds")
 
     graph = tf.Graph()
     with graph.as_default():
@@ -133,16 +141,17 @@ def main():
         output = subtract_estimates(mix, estimates, gates)
         seconds = time.monotonic() - start
     args.output.mkdir(parents=True, exist_ok=True)
-    np.savez(args.output / "pcm.npz", mixture=mix, wanted=wanted, clap=clap,
-             separated=estimates, output=output, gates=gates)
+    np.savez(args.output / "pcm.npz", mixture=mix, separated=estimates,
+             output=output, gates=gates, **references)
     def printable(x):
         return x if math.isfinite(x) else "infinite"
-    result = {"source_seconds": wanted.size / RATE, "processing_seconds": seconds,
-              "input_error_snr_db": printable(error_snr_db(wanted, mix)),
-              "output_error_snr_db": printable(error_snr_db(wanted, output)),
-              "oracle_subset_snr_db": printable(oracle_subset_snr_db(wanted, mix, estimates)),
+    result = {"source_seconds": mix.size / RATE, "processing_seconds": seconds,
               "accepted_windows": sum(d["accepted"] for d in decisions),
               "decisions": decisions}
+    if references:
+        result.update(input_error_snr_db=printable(error_snr_db(wanted, mix)),
+                      output_error_snr_db=printable(error_snr_db(wanted, output)),
+                      oracle_subset_snr_db=printable(oracle_subset_snr_db(wanted, mix, estimates)))
     (args.output / "metrics.json").write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps({k: v for k, v in result.items() if k != "decisions"}))
 
