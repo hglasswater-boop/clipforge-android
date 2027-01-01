@@ -22,6 +22,16 @@ Remove only incidental hand claps. Preserve music, singing, speech, stereo, time
 ## Release gate
 No app/version changes for an unvalidated prototype. Record actual model results, failures, and measurements in #64 before deciding on production implementation. Real-device checks are required; no claims of complete separation when two sources overlap.
 
+## Second experiment protocol
+
+Reuse the same cached MixIT stems for each gate. Compare YAMNet with a small linear classifier and a reference-based classifier that scores similarity to labeled clap and protected examples. Both candidates use relative spectral and temporal energy features. The reference-based candidate selects existing stems; it does not condition the separator itself. Keep recording sessions disjoint across reference/training, threshold tuning, and evaluation. Include isolated incidental claps, speech, singing, drums (particularly snare), and musical claps in reference and evaluation sets. Label musical claps as protected and leave ambiguous cases for listening review.
+
+Use isolated wanted and clap stems for controlled mixtures. Report changes in error SNR, accepted windows, rejected true claps, and changed samples on clean fixtures. Use the private clip for annotated listening and timestamp-level false edits; without isolated stems it cannot provide error SNR or an oracle score. Compare the same intervals at matched playback level. A candidate must reduce audible incidental claps across held-out sessions, leave clean fixtures unchanged, and pass listening checks for retained music, drums, singing, and speech before Android integration. Record thresholds and any failing clips as well as aggregate measurements.
+
+Keep reference WAV/PCM, private audio, cached results and A/B files outside the checkout. For local excerpt extraction use `ffmpeg -ss START -i LOCAL_VIDEO -t SECONDS -map 0:a:0 -vn -ac 1 -ar 16000 -f f32le LOCAL_EXCERPT.f32`, where SECONDS is at most 10 for the current probe. This mono test does not verify production stereo, video copy, or metadata handling.
+
+For the controlled mixtures, first create `pcm.npz` with `clap_probe.py` below. Run `python research/clap_removal/candidate_gates.py --cache LOCAL_CACHE/pcm.npz --clap LOCAL_REFS/clap.f32 --protected LOCAL_REFS/snare.f32 LOCAL_REFS/speech.f32 --threshold 0.75 --margin 0.50`. Each reference must contain exactly 15,600 mono 16 kHz float32 samples. Pass multiple recordings for each class. The thresholds shown are a smoke-test example; choose thresholds using the tuning split before evaluating held-out material. Scores are uncalibrated and complementary, so the margin acts as a second lower bound on the clap score. The command prints metrics and candidate acceptance counts. The unit tests use synthetic arrays to check gate behavior; candidate quality on real recordings remains unmeasured.
+
 ## Host results — first experiment (2027-01-01 JST)
 Both real models loaded and executed locally (network not used for inference). MixIT emits 8 mono sources at 16 kHz; YAMNet input [15600], output [1,521]. The 8.3-second source clips took 4.28–6.29 seconds including separation/classification, excluding load, on the host. Full Python process peak RSS was 984,148–987,728 KiB (about 961–965 MiB); **not** Android/Rust PSS. No Android APK built or size increase measured.
 

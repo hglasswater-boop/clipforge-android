@@ -77,7 +77,7 @@ class Yamnet:
         scores = self.interpreter.get_tensor(self.out["index"]).reshape(-1)
         return float(scores[self.claps].max()), float(scores[self.protected].max())
 
-def gates_for_stems(stems, classifier):
+def gates_for_stems(stems, classifier, threshold=0.45, margin=0.15):
     gates = np.zeros_like(stems)
     # Overlap a raised-cosine weight; no blanket attenuation of the mixture.
     weights = np.hanning(WINDOW + 2)[1:-1].astype(np.float32)
@@ -92,7 +92,7 @@ def gates_for_stems(stems, classifier):
             sample = np.zeros(WINDOW, dtype=np.float32)
             sample[off:off + right - left] = stem[left:right]
             clap, protected = classifier.score(sample)
-            accepted = eligible(clap, protected)
+            accepted = eligible(clap, protected, threshold, margin)
             decisions.append({"stem": idx, "start": start / RATE, "clap": clap,
                               "protected": protected, "accepted": accepted})
             if accepted:
